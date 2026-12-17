@@ -119,7 +119,7 @@ class NeonQuickWidget : GlanceAppWidget() {
             if (state.latestReport.isNotBlank()) {
                 putExtra(ReceiptOverlayActivity.EXTRA_REPORT_PATH, state.latestReport)
             }
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         val voiceIntent = Intent(context, QuickAskActivity::class.java).apply {
             putExtra(QuickAskActivity.EXTRA_MODE, QuickAskActivity.MODE_VOICE)
@@ -180,7 +180,7 @@ class NeonQuickWidget : GlanceAppWidget() {
                     Spacer(modifier = GlanceModifier.height(6.dp))
 
                     // Live Status Pill
-                    StatusPill(state = state, model = model, effort = effort)
+                    StatusPill(state = state, model = model, effort = effort, openReceiptIntent = openReceiptIntent)
 
                     Spacer(modifier = GlanceModifier.defaultWeight())
 
@@ -249,13 +249,14 @@ class NeonQuickWidget : GlanceAppWidget() {
 
                 Spacer(modifier = GlanceModifier.width(8.dp))
 
-                // RIGHT PANE: Vertically-scrollable 简易回执窗口 (full width & height, zero truncation)
+                // RIGHT PANE: Vertically-scrollable 简易回执窗口 (full width & height, zero truncation, 100% area clickable)
                 Column(
                     modifier = GlanceModifier
                         .defaultWeight()
                         .fillMaxHeight()
                         .background(ImageProvider(R.drawable.bg_receipt_pane))
                         .cornerRadius(16.dp)
+                        .clickable(actionStartActivity(openReceiptIntent))
                         .padding(horizontal = 10.dp, vertical = 9.dp)
                 ) {
                     // Top micro-row: [unread dot] 回执 · 氢 Low · 21:40   ↕ 展开 ↗
@@ -325,21 +326,54 @@ class NeonQuickWidget : GlanceAppWidget() {
                             AndroidRemoteViews(remoteViews = rv)
                         }
                     } else if (receiptLines.isNotEmpty()) {
-                        LazyColumn(modifier = GlanceModifier.fillMaxSize()) {
-                            itemsIndexed(receiptLines) { _, line ->
-                                val isSection = line.startsWith("▸ ")
-                                Text(
-                                    text = line,
-                                    modifier = GlanceModifier
-                                        .fillMaxWidth()
-                                        .clickable(actionStartActivity(openReceiptIntent))
-                                        .padding(bottom = 3.dp),
-                                    style = TextStyle(
-                                        color = ColorProvider(if (isSection) COLOR_ACCENT_NEON else COLOR_TEXT_1),
-                                        fontSize = 12.sp,
-                                        fontWeight = if (isSection) FontWeight.Bold else FontWeight.Normal
+                        val needsScroll = receiptLines.size > 5 || receiptLines.sumOf { it.length } > 110
+                        if (!needsScroll) {
+                            Column(
+                                modifier = GlanceModifier
+                                    .fillMaxSize()
+                                    .clickable(actionStartActivity(openReceiptIntent))
+                            ) {
+                                receiptLines.forEach { line ->
+                                    val isSection = line.startsWith("▸ ")
+                                    Text(
+                                        text = line,
+                                        modifier = GlanceModifier
+                                            .fillMaxWidth()
+                                            .clickable(actionStartActivity(openReceiptIntent))
+                                            .padding(bottom = 3.dp),
+                                        style = TextStyle(
+                                            color = ColorProvider(if (isSection) COLOR_ACCENT_NEON else COLOR_TEXT_1),
+                                            fontSize = 12.sp,
+                                            fontWeight = if (isSection) FontWeight.Bold else FontWeight.Normal
+                                        )
                                     )
-                                )
+                                }
+                            }
+                        } else {
+                            LazyColumn(modifier = GlanceModifier.fillMaxSize()) {
+                                itemsIndexed(receiptLines) { _, line ->
+                                    val isSection = line.startsWith("▸ ")
+                                    Text(
+                                        text = line,
+                                        modifier = GlanceModifier
+                                            .fillMaxWidth()
+                                            .clickable(actionStartActivity(openReceiptIntent))
+                                            .padding(bottom = 3.dp),
+                                        style = TextStyle(
+                                            color = ColorProvider(if (isSection) COLOR_ACCENT_NEON else COLOR_TEXT_1),
+                                            fontSize = 12.sp,
+                                            fontWeight = if (isSection) FontWeight.Bold else FontWeight.Normal
+                                        )
+                                    )
+                                }
+                                item {
+                                    Box(
+                                        modifier = GlanceModifier
+                                            .fillMaxWidth()
+                                            .height(84.dp)
+                                            .clickable(actionStartActivity(openReceiptIntent))
+                                    ) {}
+                                }
                             }
                         }
                     } else {
@@ -368,7 +402,7 @@ class NeonQuickWidget : GlanceAppWidget() {
             if (state.latestReport.isNotBlank()) {
                 putExtra(ReceiptOverlayActivity.EXTRA_REPORT_PATH, state.latestReport)
             }
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         val voiceIntent = Intent(context, QuickAskActivity::class.java).apply {
             putExtra(QuickAskActivity.EXTRA_MODE, QuickAskActivity.MODE_VOICE)
@@ -418,7 +452,7 @@ class NeonQuickWidget : GlanceAppWidget() {
                 }
 
                 Spacer(modifier = GlanceModifier.height(6.dp))
-                StatusPill(state = state, model = model, effort = effort)
+                StatusPill(state = state, model = model, effort = effort, openReceiptIntent = openReceiptIntent)
                 Spacer(modifier = GlanceModifier.height(4.dp))
 
                 val previewText = when {
@@ -495,7 +529,7 @@ class NeonQuickWidget : GlanceAppWidget() {
     }
 
     @Composable
-    private fun StatusPill(state: NeonState, model: ModelOption, effort: EffortOption) {
+    private fun StatusPill(state: NeonState, model: ModelOption, effort: EffortOption, openReceiptIntent: Intent) {
         val shortModel = model.islandTag(effort)
         val isRunning = state.status == "running"
         val (dotColor, label) = when (state.status) {
@@ -510,6 +544,7 @@ class NeonQuickWidget : GlanceAppWidget() {
                 .height(22.dp)
                 .background(ImageProvider(R.drawable.bg_pill_ghost))
                 .cornerRadius(11.dp)
+                .clickable(actionStartActivity(openReceiptIntent))
                 .padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {

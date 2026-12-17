@@ -26,20 +26,57 @@ import com.neon.butler.ui.theme.NeonTokens as T
 import java.io.File
 
 class ReceiptOverlayActivity: ComponentActivity() {
+    private var logPath by mutableStateOf<String?>(null)
+    private var reportPath by mutableStateOf<String?>(null)
+    private var startFull by mutableStateOf(false)
+    private var reopenSeq by mutableIntStateOf(0)
+    private var dismissing = false
+
+    private fun syncFromIntent(incoming: Intent?, isNew: Boolean) {
+        val nextLog = incoming?.getStringExtra(EXTRA_LOG_PATH)
+        val nextReport = incoming?.getStringExtra(EXTRA_REPORT_PATH)
+        val nextFull = nextLog != null || (incoming?.getBooleanExtra(EXTRA_START_FULL, false) == true)
+        val changed = nextLog != logPath || nextReport != reportPath || nextFull != startFull
+        logPath = nextLog
+        reportPath = nextReport
+        startFull = nextFull
+        if (isNew && (changed || dismissing)) {
+            dismissing = false
+            reopenSeq++
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setupSheet()
+        syncFromIntent(intent, isNew = false)
         val repo=NeonRepository(this)
         repo.ensureMonitoringIfRunning()
         setContent {
             NeonButlerTheme {
-                val log=intent.getStringExtra(EXTRA_LOG_PATH)
-                val path=intent.getStringExtra(EXTRA_REPORT_PATH)
-                NeonDragSheet(receipt=true,startFull=log!=null || intent.getBooleanExtra(EXTRA_START_FULL,false),onDismiss={ finish() }) { close,_ ->
-                    if(log!=null) LogViewer(log,close) else Receipt(repo,path,close)
+                val log = logPath
+                val path = reportPath
+                val full = startFull
+                key(reopenSeq, log, path) {
+                    NeonDragSheet(
+                        receipt=true,
+                        startFull=full,
+                        onDismiss={
+                            dismissing = true
+                            finish()
+                        }
+                    ) { close,_ ->
+                        if(log!=null) LogViewer(log,close) else Receipt(repo,path,close)
+                    }
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        syncFromIntent(intent, isNew = true)
     }
     companion object {
         const val EXTRA_REPORT_PATH="report_path"

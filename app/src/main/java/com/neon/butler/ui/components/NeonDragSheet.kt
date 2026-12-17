@@ -69,6 +69,7 @@ fun NeonDragSheet(receipt: Boolean = false, startFull: Boolean = false, onDismis
         var entering by remember { mutableStateOf(false) }
         var speed by remember { mutableFloatStateOf(0f) }
         var back by remember { mutableFloatStateOf(0f) }
+        val openedAt = remember { android.os.SystemClock.uptimeMillis() }
         val over=(full-raw).coerceAtLeast(0f)
         val top=if (over>0) full-24*d*(1-1/(1+over*.35f/(24*d))) else raw
         val visualHalf by animateFloatAsState(half,spring(.88f,420f),label="sheet scrim")
@@ -86,6 +87,7 @@ fun NeonDragSheet(receipt: Boolean = false, startFull: Boolean = false, onDismis
         }
         val scrimAlpha=.30f*(1-q)+.20f*p
         fun settle(next: Anchor,v: Float=0f,follow: Boolean=false) {
+            if (anchor==Anchor.Hidden) return
             job?.cancel()
             if (!follow) entering=false
             drag=false
@@ -94,16 +96,21 @@ fun NeonDragSheet(receipt: Boolean = false, startFull: Boolean = false, onDismis
             if (hide) keyboard?.hide()
             val end=when(next) { Anchor.Full -> full; Anchor.Half -> half; Anchor.Hidden -> screen }
             job=scope.launch {
-                val springSpec=when {
-                    entering -> spring<Float>(.82f,380f)
-                    follow -> spring(.88f,420f)
-                    hide -> spring(1f,420f)
-                    raw<full -> spring(.9f,700f)
-                    else -> spring(.86f,520f)
-                }
-                Animatable(raw).animateTo(end,springSpec,initialVelocity=if(hide) max(v,1200*d) else v) {
-                    raw=value
-                    speed=velocity
+                if (hide) {
+                    Animatable(raw).animateTo(end,tween(180,easing=FastOutLinearInEasing)) {
+                        raw=value
+                    }
+                } else {
+                    val springSpec=when {
+                        entering -> spring<Float>(.82f,380f)
+                        follow -> spring(.88f,420f)
+                        raw<full -> spring(.9f,700f)
+                        else -> spring(.86f,520f)
+                    }
+                    Animatable(raw).animateTo(end,springSpec,initialVelocity=v) {
+                        raw=value
+                        speed=velocity
+                    }
                 }
                 entering=false
                 speed=0f
@@ -181,8 +188,15 @@ fun NeonDragSheet(receipt: Boolean = false, startFull: Boolean = false, onDismis
             try { events.collect { back=it.progress }; retreat() }
             finally { back=0f }
         }
-        Box(Modifier.fillMaxSize().background(Color(0xFF120D1A).copy(alpha=scrimAlpha))
-            .clickable(remember { MutableInteractionSource() },indication=null,onClick=retreat))
+        Box(
+            Modifier.fillMaxSize().background(Color(0xFF120D1A).copy(alpha=scrimAlpha)).then(
+                if (anchor!=Anchor.Hidden) {
+                    Modifier.clickable(remember { MutableInteractionSource() },indication=null) {
+                        if (!entering && android.os.SystemClock.uptimeMillis()-openedAt>=420L) retreat()
+                    }
+                } else Modifier
+            )
+        )
         val handle by animateDpAsState(if (drag) 44.dp else 36.dp,spring(1f,800f),label="handle")
         val shape=RoundedCornerShape(topStart=(28-10*p).dp,topEnd=(28-10*p).dp)
         val glass=remember { Brush.verticalGradient(listOf(Color(0xF0261E31),Color(0xF5181320))) }
