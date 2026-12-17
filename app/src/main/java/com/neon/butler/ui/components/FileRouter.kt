@@ -30,9 +30,9 @@ object FileRouter {
     }
     fun open(ctx: Context, raw: String) {
         val uri=Uri.parse(raw)
-        val external=uri.scheme in setOf("http","https","androidamap","amapuri","taobao","tbopen","openapp.jdmobile","pinduoduo","weixin")
+        val external=uri.scheme in setOf("http","https","androidamap","amapuri","taobao","tbopen","openapp.jdmobile","pinduoduo")
         runCatching {
-            if(external) ctx.startActivity(Intent(Intent.ACTION_VIEW,uri))
+            if(external) ctx.startActivity(Intent(Intent.ACTION_VIEW,uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             else {
                 val f=local(raw) ?: error("missing")
                 val ext=f.extension.lowercase()
