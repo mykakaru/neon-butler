@@ -576,10 +576,10 @@ class NeonRepository(private val context: Context) {
             PresetCard(
                 id = "route_subway",
                 emoji = "🚇",
-                title = "查路线到地铁口",
-                modelId = "hydrogen",
-                effortId = "low",
-                template = "查一下去「{输入}」的最佳公交地铁方案，写清坐几号线到哪站几号口出、步行多少米，并附高德一键导航链接。",
+                title = "地铁车厢与出口",
+                modelId = "neon",
+                effortId = "medium",
+                template = "规划「{输入}」的最佳地铁换乘动线：核实每段行车方向、换乘及下车最近位置（车头/车尾/几号车厢，无实据禁填中段）与最佳出站口，附高德导航链接。",
                 directSend = false
             ),
             PresetCard(
