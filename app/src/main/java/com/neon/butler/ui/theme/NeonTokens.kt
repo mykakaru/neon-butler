@@ -31,7 +31,10 @@ object NeonTokens {
     val AccentSakura = Color(0xFFFF9EC7)
     val AccentGpt = Color(0xFF7FE0C2)
     val AccentGemini = Color(0xFF8AB4FF)
-    val AccentH = Color(0xFF7FE0C2)
+    val AccentH = Color(0xFF7FD4F5)
+    val AccentAstra = Color(0xFF7FE0C2)
+    val AccentSol = Color(0xFFB8E07A)
+    val CodeBg = Color(0xFF120E17)
     val AccentC = Color(0xFF8AB4FF)
     val AccentOpus = Color(0xFFFFB38A)
 

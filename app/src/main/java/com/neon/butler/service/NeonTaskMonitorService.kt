@@ -47,10 +47,21 @@ class NeonTaskMonitorService : Service() {
     private var island: NeonIslandOverlay? = null
     private var holdingReply = false
 
+    // Keep the Termux dependency tied to this foreground task only.
+    private val connection = object : android.content.ServiceConnection {
+        override fun onServiceConnected(name: android.content.ComponentName, binder: IBinder) = Unit
+        override fun onServiceDisconnected(name: android.content.ComponentName) = Unit
+    }
+    private var bound = false
+
     override fun onCreate() {
         super.onCreate()
         repo = NeonRepository(applicationContext)
         ensureChannels()
+        bound = runCatching {
+            bindService(Intent("com.termux.RUN_COMMAND").setClassName("com.termux","com.termux.app.RunCommandService"),
+                connection, Context.BIND_AUTO_CREATE or Context.BIND_IMPORTANT)
+        }.getOrDefault(false)
         island = NeonIslandOverlay(
             context = applicationContext,
             onTapRunning = {
@@ -124,10 +135,28 @@ class NeonTaskMonitorService : Service() {
         pollJob = scope.launch {
             val startedMonitoringAt = System.currentTimeMillis()
             var tick = 0
+            var lastWake = 0L
+            var lastRefresh = 0L
+            var lastWidget = ""
             var sawRunning = false
 
             while (isActive) {
-                val state = repo.loadState()
+                var state = repo.loadState()
+                val now = System.currentTimeMillis()
+                if (state.status == "running" && now-maxOf(state.heartbeatAt,state.startedAt) in 6500L..24000L && now-lastWake > 8000L) {
+                    lastWake=now
+                    repo.runTermuxCommand("/data/data/com.termux/files/usr/bin/true", emptyArray())
+                    val retry = buildRunningNotification("后台心跳暂停", "若系统冻结了 Termux，请点「唤醒 Termux」")
+                    runCatching { getSystemService(NotificationManager::class.java).notify(NOTIF_ID_RUNNING,retry) }
+                }
+                if (state.status == "running" && (if (state.heartbeatAt > 0)
+                        now - state.heartbeatAt > 25_000 else now - state.startedAt > 30_000)) {
+                    if (repo.loadState() != state) continue
+                    val msg = "后台执行进程意外中断（可能被系统清理），请重试"
+                    state = state.copy(status = "error", latestSummary = msg, latestReceipt = msg,
+                        errorDetail = msg, updatedAt = now, pid = 0, stage = "", unread = true)
+                    repo.saveState(state)
+                }
                 val model = ModelOption.fromCliModel(state.modelId.ifBlank { state.model })
                 val effort = EffortOption.fromId(
                     state.effort.ifBlank { EffortOption.fromCliModel(state.modelId).id }
@@ -138,21 +167,14 @@ class NeonTaskMonitorService : Service() {
                     val startRef = if (state.startedAt > 0L) state.startedAt else startedMonitoringAt
                     val elapsedSec = ((System.currentTimeMillis() - startRef) / 1000L).coerceAtLeast(0L)
 
-                    if (tick == 0 || island?.isAttached() != true) {
-                        island?.showRunning(model, effort, elapsedSec)
+                    if (tick == 0) island?.showRunning(model, effort, elapsedSec, state.stage)
+                    else island?.updateRunningTimer(model, effort, elapsedSec, state.stage)
+                    val signature = state.stage + state.task + state.modelId
+                    if (signature != lastWidget && now - lastRefresh >= 1500) {
                         runCatching { NeonQuickWidget.refreshAll(applicationContext) }
-                    } else {
-                        island?.updateRunningTimer(model, effort, elapsedSec)
+                        lastRefresh = now
+                        lastWidget = signature
                     }
-
-                    // 25-minute safety timeout
-                    if (System.currentTimeMillis() - startRef > MAX_POLL_MS) {
-                        Log.w(TAG, "Monitor safety timeout reached")
-                        island?.dismissImmediately(invokeCallback = false)
-                        stopSelfSafely()
-                        return@launch
-                    }
-
                     tick++
                     delay(1000L)
                 } else if (state.status == "done" || state.status == "error") {
@@ -177,7 +199,8 @@ class NeonTaskMonitorService : Service() {
                             holdMillis = 8500L
                         )
                         // Safety fallback in case overlay was unavailable or didn't fire callback
-                        delay(9500L)
+                        delay(10_000L)
+                        while (isActive && island?.isAttached() == true) delay(500)
                         if (holdingReply) {
                             holdingReply = false
                             island?.dismissImmediately(invokeCallback = false)
@@ -239,7 +262,11 @@ class NeonTaskMonitorService : Service() {
             this, 1001, openIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+        val wake = PendingIntent.getActivity(this,1003,
+            Intent().setClassName("com.termux","com.termux.app.TermuxActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         return NotificationCompat.Builder(this, CHANNEL_MONITOR)
+            .addAction(R.drawable.ic_neon_mark, "唤醒 Termux", wake)
             .setSmallIcon(R.drawable.ic_neon_mark)
             .setContentTitle(title)
             .setContentText(content)
@@ -281,6 +308,7 @@ class NeonTaskMonitorService : Service() {
     override fun onDestroy() {
         pollJob?.cancel()
         island?.dismissImmediately(invokeCallback = false)
+        if (bound) unbindService(connection)
         scope.cancel()
         super.onDestroy()
     }
@@ -293,7 +321,7 @@ class NeonTaskMonitorService : Service() {
         private const val CHANNEL_DONE = "neon_done_channel"
         private const val NOTIF_ID_RUNNING = 4101
         private const val NOTIF_ID_DONE = 4102
-        private const val MAX_POLL_MS = 25 * 60_000L
+
 
         const val ACTION_START_MONITOR = "com.neon.butler.action.START_MONITOR"
         const val ACTION_STOP_MONITOR = "com.neon.butler.action.STOP_MONITOR"

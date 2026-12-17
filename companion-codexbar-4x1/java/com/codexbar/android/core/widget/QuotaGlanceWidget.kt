@@ -23,6 +23,12 @@ import androidx.glance.action.ActionParameters
 import androidx.glance.action.actionStartActivity
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
+import androidx.compose.runtime.key
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.glance.appwidget.state.updateAppWidgetState
+import androidx.glance.currentState
+import androidx.glance.state.PreferencesGlanceStateDefinition
 import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.glance.appwidget.SizeMode
 import androidx.glance.appwidget.action.ActionCallback
@@ -54,7 +60,20 @@ import java.time.Duration
 import java.time.Instant
 import kotlin.math.roundToInt
 
+private val refreshKey = longPreferencesKey("quota_updated")
+
 class QuotaGlanceWidget : GlanceAppWidget() {
+    override val stateDefinition = PreferencesGlanceStateDefinition
+
+    suspend fun refreshAll(context: Context) {
+        GlanceAppWidgetManager(context).getGlanceIds(QuotaGlanceWidget::class.java).forEach { id ->
+            updateAppWidgetState(context, PreferencesGlanceStateDefinition, id) { prefs ->
+                prefs.toMutablePreferences().apply { this[refreshKey] = System.nanoTime() }
+            }
+            update(context,id)
+        }
+    }
+
 
     override val sizeMode: SizeMode = SizeMode.Responsive(
         setOf(
@@ -68,21 +87,22 @@ class QuotaGlanceWidget : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val widgetPrefs = WidgetPrefsManager(context)
         val appWidgetId = GlanceAppWidgetManager(context).getAppWidgetId(id)
-        val configured = widgetPrefs.getSelectedServices(appWidgetId)
+        val configured = widgetPrefs.migratePools(appWidgetId)
         val services = if (configured.isEmpty()) {
             listOf(AiService.CODEX, AiService.GEMINI)
         } else {
             configured.toList().sortedBy { serviceOrder(it) }
         }
-        val isRefreshing = widgetPrefs.isRefreshing()
-
         provideContent {
+            val revision = currentState<Preferences>()[refreshKey]
+            key(revision) {
+            val isRefreshing = widgetPrefs.isRefreshing()
             GlanceTheme {
                 val size = LocalSize.current
                 when {
                     size.height < 95.dp -> {
                         HorizontalBarLayout(
-                            services = selectCompactServices(services),
+                            services = services,
                             widgetPrefs = widgetPrefs,
                             isRefreshing = isRefreshing
                         )
@@ -104,6 +124,7 @@ class QuotaGlanceWidget : GlanceAppWidget() {
                 }
             }
         }
+        }
     }
 
     @Composable
@@ -112,51 +133,30 @@ class QuotaGlanceWidget : GlanceAppWidget() {
         widgetPrefs: WidgetPrefsManager,
         isRefreshing: Boolean
     ) {
-        val pair = if (services.size >= 2) {
-            services.take(2)
-        } else {
-            listOf(AiService.CODEX, AiService.GEMINI)
-        }
-
         Box(
             modifier = GlanceModifier
                 .fillMaxSize()
                 .background(ImageProvider(R.drawable.bg_neon_card))
                 .cornerRadius(22.dp)
                 .clickable(actionStartActivity<MainActivity>())
-                .padding(horizontal = 14.dp, vertical = 8.dp),
+                .padding(horizontal = 10.dp, vertical = 8.dp),
             contentAlignment = Alignment.Center
         ) {
             Row(
                 modifier = GlanceModifier.fillMaxSize(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                HorizontalServiceSlot(
-                    service = pair[0],
-                    widgetPrefs = widgetPrefs,
-                    modifier = GlanceModifier.defaultWeight()
-                )
-
-                Spacer(modifier = GlanceModifier.width(10.dp))
+                services.take(3).forEachIndexed { index, service ->
+                    if (index > 0) {
+                        Spacer(GlanceModifier.width(6.dp))
+                        Box(GlanceModifier.width(1.dp).height(24.dp).background(ColorProvider(COLOR_DIVIDER))) {}
+                        Spacer(GlanceModifier.width(6.dp))
+                    }
+                    HorizontalServiceSlot(service, widgetPrefs, GlanceModifier.defaultWeight())
+                }
                 Box(
                     modifier = GlanceModifier
-                        .width(1.dp)
-                        .height(24.dp)
-                        .background(ColorProvider(COLOR_DIVIDER))
-                ) {}
-                Spacer(modifier = GlanceModifier.width(10.dp))
-
-                HorizontalServiceSlot(
-                    service = pair[1],
-                    widgetPrefs = widgetPrefs,
-                    modifier = GlanceModifier.defaultWeight()
-                )
-
-                Spacer(modifier = GlanceModifier.width(4.dp))
-
-                Box(
-                    modifier = GlanceModifier
-                        .size(32.dp)
+                        .size(28.dp)
                         .clickable(actionRunCallback<RefreshWidgetAction>()),
                     contentAlignment = Alignment.Center
                 ) {
@@ -207,16 +207,16 @@ class QuotaGlanceWidget : GlanceAppWidget() {
             ) {
                 Box(
                     modifier = GlanceModifier
-                        .size(6.dp)
+                        .size(5.dp)
                         .cornerRadius(3.dp)
                         .background(ColorProvider(brandColor))
                 ) {}
-                Spacer(modifier = GlanceModifier.width(5.dp))
+                Spacer(modifier = GlanceModifier.width(3.dp))
                 Text(
                     text = shortServiceName(service),
                     style = TextStyle(
                         color = ColorProvider(COLOR_TEXT_2),
-                        fontSize = 12.sp,
+                        fontSize = 11.sp,
                         fontWeight = FontWeight.Medium
                     ),
                     maxLines = 1
@@ -226,7 +226,7 @@ class QuotaGlanceWidget : GlanceAppWidget() {
                     text = if (hasData) "$remaining%" else "—",
                     style = TextStyle(
                         color = ColorProvider(valueColor),
-                        fontSize = 15.sp,
+                        fontSize = 13.5.sp,
                         fontWeight = FontWeight.Bold
                     ),
                     maxLines = 1
@@ -240,7 +240,7 @@ class QuotaGlanceWidget : GlanceAppWidget() {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 val bitmap = renderSegmentedBarBitmap(
-                    segments = 10,
+                    segments = 8,
                     remainingPercent = if (hasData) remaining else 0,
                     fillArgb = valueColor.toArgb(),
                     trackArgb = COLOR_FILL_GHOST.toArgb(),
@@ -725,7 +725,7 @@ class QuotaGlanceWidget : GlanceAppWidget() {
             val minutes = duration.toMinutes() % 60
             return when {
                 hours >= 24 -> "${((hours + 12) / 24).coerceAtLeast(1)}d"
-                hours > 0 -> "${hours}h${minutes}m"
+                hours > 0 -> "${hours}h"
                 else -> "${minutes.coerceAtLeast(1)}m"
             }
         }

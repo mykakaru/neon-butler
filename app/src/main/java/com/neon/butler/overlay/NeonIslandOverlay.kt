@@ -1,673 +1,427 @@
 package com.neon.butler.overlay
 
-import android.animation.Animator
-import android.animation.AnimatorListenerAdapter
-import android.animation.ValueAnimator
 import android.content.Context
-import android.graphics.Canvas
-import android.graphics.Color
-import android.graphics.LinearGradient
-import android.graphics.Paint
-import android.graphics.Path
-import android.graphics.PixelFormat
-import android.graphics.RectF
-import android.graphics.Shader
-import android.graphics.Typeface
-import android.os.Handler
-import android.os.Looper
-import android.provider.Settings
-import android.util.Log
-import android.view.Gravity
-import android.view.MotionEvent
-import android.view.View
-import android.view.WindowManager
-import android.view.animation.DecelerateInterpolator
-import android.view.animation.OvershootInterpolator
-import com.neon.butler.data.EffortOption
-import com.neon.butler.data.ModelOption
-import java.util.Locale
-import kotlin.math.abs
-import kotlin.math.max
+import android.graphics.*
+import android.os.*
+import android.view.*
+import androidx.compose.ui.graphics.toArgb
+import androidx.core.graphics.ColorUtils
+import androidx.dynamicanimation.animation.*
+import com.neon.butler.data.*
+import kotlin.math.*
 
-/**
- * Pure pitch-black punch-hole Dynamic Island overlay for Redmi K60 Pro (1080x2400 @ 420dpi)
- * and adaptive cutout geometry on any Android 12+ device.
- *
- * Verified K60 Pro cutout: centerX = 540px, holeWidth ~ 20dp, holeBottom ~ 39.6dp.
- * - Compact (running): 168dp x 36dp at y = 4dp (spans y = 4..40dp), flanking the lens cleanly.
- * - Expanded (reply arrived): 316dp x 78dp at y = 4dp:
- *   - Upper tier (y = 0..36dp in view): model/effort badge left of camera, status right of camera,
- *     40dp pure-black cutout zone dead-center over the physical lens.
- *   - Lower tier (y = 39..74dp in view, i.e. screen y = 43..78dp, strictly BELOW holeBottom = 39.6dp):
- *     single-line smooth horizontal marquee of the reply summary with zero cutout collision.
- */
-class NeonIslandOverlay(
-    private val context: Context,
-    private val onTapRunning: () -> Unit,
-    private val onTapExpanded: () -> Unit,
-    private val onDismissed: () -> Unit
-) {
-    private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-    private val mainHandler = Handler(Looper.getMainLooper())
-    private var islandView: IslandCapsuleView? = null
-    private var layoutParams: WindowManager.LayoutParams? = null
-    private var attached = false
+class NeonIslandOverlay(private val context: Context, private val onTapRunning: () -> Unit,
+    private val onTapExpanded: () -> Unit, private val onDismissed: () -> Unit) {
+    private val ui = Handler(Looper.getMainLooper())
+    private val wm = context.getSystemService(WindowManager::class.java)
+    @Volatile private var island: Capsule? = null
+    private var hidden = false
+    fun isAttached() = island != null
 
-    private val autoCollapseRunnable = Runnable {
-        collapseAndDismiss(invokeCallback = true)
-    }
-
-    fun isAttached(): Boolean = attached
-
-    fun showRunning(model: ModelOption, effort: EffortOption, elapsedSec: Long) {
-        mainHandler.post {
-            if (!Settings.canDrawOverlays(context)) {
-                Log.w(TAG, "Overlay permission missing, skipping island")
-                return@post
-            }
-            mainHandler.removeCallbacks(autoCollapseRunnable)
-            val view = ensureAttached() ?: return@post
-            view.setRunningState(
-                tag = model.islandTag(effort),
-                timerText = formatElapsed(elapsedSec),
-                accentColor = toAndroidColor(model.accent)
-            )
-            updateWindowSize(view.targetWidthPx(), view.targetHeightPx())
+    fun showRunning(model: ModelOption, effort: EffortOption, elapsedSec: Long, stage: String) {
+        ui.post {
+            if (island?.expanded == true || island?.closing == true) remove()
+            hidden = false
+            attach()?.running(model, effort, elapsedSec, stage)
         }
     }
 
-    fun updateRunningTimer(model: ModelOption, effort: EffortOption, elapsedSec: Long) {
-        mainHandler.post {
-            val view = islandView ?: return@post
-            if (!attached || view.isExpandedMode()) return@post
-            view.setRunningState(
-                tag = model.islandTag(effort),
-                timerText = formatElapsed(elapsedSec),
-                accentColor = toAndroidColor(model.accent)
-            )
-        }
+    fun updateRunningTimer(model: ModelOption, effort: EffortOption, elapsedSec: Long, stage: String) {
+        ui.post { if (!hidden) attach()?.running(model, effort, elapsedSec, stage) }
     }
 
-    fun showReplyExpanded(
-        model: ModelOption,
-        effort: EffortOption,
-        summary: String,
-        isError: Boolean,
-        holdMillis: Long = 8500L
-    ) {
-        mainHandler.post {
-            if (!Settings.canDrawOverlays(context)) {
-                onDismissed()
-                return@post
-            }
-            mainHandler.removeCallbacks(autoCollapseRunnable)
-            val view = ensureAttached() ?: run {
-                onDismissed()
-                return@post
-            }
-            val accent = if (isError) COLOR_ERR else toAndroidColor(model.accent)
-            val badge = "✦ ${model.badgeLabel(effort)}"
-            val statusRight = if (isError) "执行异常 · 查看 ↗" else "已完成 · 点看 ↗"
-            val cleanSummary = summary.replace("\n", " ").replace(Regex("\\s+"), " ").trim()
-                .ifBlank { if (isError) "任务执行异常，点击查看日志详情" else "任务已完成，点击查看完整回执" }
-
-            // Expand window frame first so the spring animation has room to grow cleanly
-            val expandedW = view.dp(320f).toInt()
-            val expandedH = view.dp(86f).toInt()
-            updateWindowSize(expandedW, expandedH)
-
-            view.transitionToExpanded(
-                leftBadge = badge,
-                rightStatus = statusRight,
-                marqueeText = cleanSummary,
-                accentColor = accent
-            )
-            mainHandler.postDelayed(autoCollapseRunnable, holdMillis)
+    fun showReplyExpanded(model: ModelOption, effort: EffortOption, summary: String, isError: Boolean, holdMillis: Long) {
+        ui.post {
+            if (island?.closing == true) remove()
+            attach()?.expand(model, effort, summary, isError, holdMillis) ?: onDismissed()
         }
     }
 
     fun dismissImmediately(invokeCallback: Boolean = false) {
-        mainHandler.post {
-            mainHandler.removeCallbacks(autoCollapseRunnable)
-            detachView()
-            if (invokeCallback) onDismissed()
-        }
+        ui.post { remove(); if (invokeCallback) onDismissed() }
     }
 
-    private fun collapseAndDismiss(invokeCallback: Boolean) {
-        mainHandler.removeCallbacks(autoCollapseRunnable)
-        val view = islandView
-        if (!attached || view == null) {
-            if (invokeCallback) onDismissed()
-            return
-        }
-        view.animateOut {
-            detachView()
-            if (invokeCallback) onDismissed()
-        }
+    private fun remove() {
+        island?.let { it.dispose(); runCatching { wm.removeViewImmediate(it) } }
+        island = null
     }
 
-    private fun ensureAttached(): IslandCapsuleView? {
-        if (attached && islandView != null) return islandView
-        return try {
-            val view = IslandCapsuleView(
-                context = context,
-                onTap = { isExpanded ->
-                    if (isExpanded) {
-                        collapseAndDismiss(invokeCallback = true)
-                        onTapExpanded()
-                    } else {
-                        onTapRunning()
-                    }
-                },
-                onSwipeUp = {
-                    collapseAndDismiss(invokeCallback = true)
-                }
-            )
-            val lp = WindowManager.LayoutParams(
-                view.dp(156f).toInt(),
-                view.dp(44f).toInt(),
-                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-                PixelFormat.TRANSLUCENT
-            ).apply {
-                gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-                x = 0
-                y = view.dp(4f).toInt()
-                layoutInDisplayCutoutMode =
-                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-                title = "NeonIslandOverlay"
+    private fun attach(): Capsule? = island ?: runCatching {
+        val v = Capsule(context)
+        val params = WindowManager.LayoutParams(v.px(376), v.px(132),
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT).apply {
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            x = v.shiftPx.roundToInt()
+            y = 0
+            title = "NeonIslandOverlay"
+        }
+        wm.addView(v, params)
+        island = v
+        v
+    }.getOrNull()
+
+    private inner class Capsule(ctx: Context) : View(ctx) {
+        private val d = resources.displayMetrics.density
+        private fun dp(v: Float) = v * d
+        @Suppress("DEPRECATION")
+        private fun sp(v: Float) = v * resources.displayMetrics.scaledDensity
+        fun px(v: Int) = dp(v.toFloat()).roundToInt()
+        val shiftPx = 0f
+        private val ink = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG)
+        private val bold = Typeface.create("sans-serif", Typeface.BOLD)
+        private val medium = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        private val mask = Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN) }
+        private val matrix = Matrix()
+        private val rect = RectF()
+        private val path = Path()
+        private val touch = Region()
+        private var edge: LinearGradient? = null
+        private var feather: LinearGradient? = null
+        private var featherWidth = 0f
+        private var featherLeft = -1f
+        private var accent = Color.WHITE
+        private var badge = ""
+        private var tag = ""
+        private var timer = ""
+        private var stage = ""
+        private var previous = ""
+        private var summary = ""
+        private var action = ""
+        private var changed = 0L
+        private var completed = 0L
+        private var stable = 0L
+        private var closingAt = 0L
+        private var faded = 0L
+        private var down = 0f
+        private var dragging = false
+        private var velocity: VelocityTracker? = null
+        private var compactWidth = 34
+        var expanded = false
+        var closing = false
+        private val auto = Runnable { collapse(0f) }
+        private fun now() = SystemClock.uptimeMillis()
+        private fun ramp(v: Float) = v.coerceIn(0f,1f).let { it*it*(3-2*it) }
+
+        private inner class Axis(start: Float) {
+            private val holder = FloatValueHolder(start)
+            val value get() = holder.value
+            private val animation = SpringAnimation(holder).apply {
+                minimumVisibleChange = .012f
+                addUpdateListener { _,_,_ -> invalidate() }
             }
-            windowManager.addView(view, lp)
-            islandView = view
-            layoutParams = lp
-            attached = true
-            view.animateIn()
-            view
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to attach NeonIslandOverlay: ${e.message}")
-            attached = false
-            islandView = null
-            null
-        }
-    }
-
-    private fun updateWindowSize(widthPx: Int, heightPx: Int) {
-        val view = islandView ?: return
-        val lp = layoutParams ?: return
-        if (!attached) return
-        if (lp.width != widthPx || lp.height != heightPx) {
-            lp.width = widthPx
-            lp.height = heightPx
-            runCatching { windowManager.updateViewLayout(view, lp) }
-        }
-    }
-
-    private fun detachView() {
-        val view = islandView
-        islandView = null
-        layoutParams = null
-        if (attached && view != null) {
-            view.releaseAnimators()
-            runCatching { windowManager.removeViewImmediate(view) }
-        }
-        attached = false
-    }
-
-    private fun formatElapsed(sec: Long): String {
-        val s = sec.coerceAtLeast(0L)
-        return String.format(Locale.US, "%02d:%02d", s / 60, s % 60)
-    }
-
-    private fun toAndroidColor(c: androidx.compose.ui.graphics.Color): Int {
-        return Color.argb(
-            (c.alpha * 255f).toInt(),
-            (c.red * 255f).toInt(),
-            (c.green * 255f).toInt(),
-            (c.blue * 255f).toInt()
-        )
-    }
-
-    private class IslandCapsuleView(
-        context: Context,
-        private val onTap: (Boolean) -> Unit,
-        private val onSwipeUp: () -> Unit
-    ) : View(context) {
-
-        private val density = context.resources.displayMetrics.density
-        private val scaledDensity = context.resources.displayMetrics.scaledDensity
-
-        fun dp(v: Float): Float = v * density
-        private fun sp(v: Float): Float = v * scaledDensity
-
-        // Dynamic cutout measurement (fallback calibrated to K60 Pro 1080x2400 @ 420dpi)
-        private var cutoutWidthPx = dp(22f)
-        private var cutoutBottomPx = dp(40f)
-
-        // State
-        private var expanded = false
-        private var accentColor = COLOR_H
-        private var compactTag = "氢·L"
-        private var timerText = "00:00"
-        private var expandedLeftBadge = "✦ 氢基米 · Low"
-        private var expandedRightStatus = "已完成 · 点看 ↗"
-        private var marqueeText = ""
-
-        // Geometry animated values (in px)
-        private val compactW = dp(148f)
-        private val compactH = dp(36f)
-        private val expandedW = dp(312f)
-        private val expandedH = dp(78f)
-
-        private var curW = compactW
-        private var curH = compactH
-        private var curRadius = dp(18f)
-        private var expandProgress = 0f // 0 = compact, 1 = expanded
-        private var breathAlpha = 1f
-        private var marqueeOffsetPx = 0f
-        private var marqueeTextWidth = 0f
-        private var marqueeActive = false
-
-        // Touch tracking
-        private var downX = 0f
-        private var downY = 0f
-        private var swiped = false
-
-        // Animators
-        private var sizeAnimator: ValueAnimator? = null
-        private var breathAnimator: ValueAnimator? = null
-        private var marqueeAnimator: ValueAnimator? = null
-
-        // Paints
-        private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.FILL
-            color = Color.parseColor("#FF08060C")
-        }
-        private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = dp(1.1f)
-        }
-        private val dividerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.FILL
-            color = Color.parseColor("#1AFFFFFF")
-        }
-        private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.FILL
-        }
-        private val tagPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#FFF5F0FA")
-            textSize = sp(11.5f)
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        }
-        private val timerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#FFE6DDF0")
-            textSize = sp(11.5f)
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            fontFeatureSettings = "tnum"
-        }
-        private val badgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            textSize = sp(11.5f)
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        }
-        private val statusPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#B8E6DDF0")
-            textSize = sp(10.5f)
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
-        }
-        private val marqueePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#FFF5F0FA")
-            textSize = sp(13.5f)
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
-        }
-        private val fadePaint = Paint(Paint.ANTI_ALIAS_FLAG)
-        private val pillRect = RectF()
-        private val clipPath = Path()
-
-        init {
-            setLayerType(LAYER_TYPE_HARDWARE, null)
-            startBreathAnimator()
-        }
-
-        override fun onAttachedToWindow() {
-            super.onAttachedToWindow()
-            val rect = rootWindowInsets?.displayCutout?.boundingRects?.firstOrNull()
-            if (rect != null && rect.width() > 0 && rect.bottom > 0) {
-                cutoutWidthPx = max(dp(20f), rect.width().toFloat())
-                cutoutBottomPx = max(dp(36f), rect.bottom.toFloat())
+            fun follow(target: Float, z: Float, k: Float, v: Float = 0f) {
+                animation.cancel()
+                animation.spring = SpringForce(target).setDampingRatio(z).setStiffness(k)
+                animation.setStartVelocity(v)
+                animation.start()
             }
+            fun move(v: Float) { stop(); holder.value=v; invalidate() }
+            fun stop() = animation.cancel()
+        }
+        private val y = Axis(5f)
+        private val w = Axis(34f)
+        private val h = Axis(30f)
+        private val radius = Axis(15f)
+        private val pull = Axis(0f)
+        private val axes = listOf(y,w,h,radius,pull)
+
+        private fun hitRegion() {
+            val cx = width/2f
+            val half = dp(if (expanded) 178f else compactWidth/2f)
+            val top = dp(if (expanded) 43f else 3.5f)
+            val r = dp(if (expanded) 23f else 18.5f)
+            path.rewind()
+            path.addRoundRect(cx-half,top,cx+half,top+dp(if (expanded) 70f else 37f),r,r,Path.Direction.CW)
+            touch.setPath(path,Region(0,0,width,height))
+            if (Build.VERSION.SDK_INT>=33) rootSurfaceControl?.setTouchableRegion(touch)
         }
 
-        fun isExpandedMode(): Boolean = expanded
-        fun targetWidthPx(): Int = (if (expanded) expandedW + dp(8f) else compactW + dp(8f)).toInt()
-        fun targetHeightPx(): Int = (if (expanded) expandedH + dp(8f) else compactH + dp(8f)).toInt()
-
-        fun animateIn() {
-            alpha = 0f
-            scaleX = 0.85f
-            scaleY = 0.85f
-            animate()
-                .alpha(1f)
-                .scaleX(1f)
-                .scaleY(1f)
-                .setDuration(240)
-                .setInterpolator(OvershootInterpolator(1.1f))
-                .start()
+        override fun onSizeChanged(width: Int, height: Int, oldw: Int, oldh: Int) {
+            hitRegion()
         }
 
-        fun animateOut(onEnd: () -> Unit) {
-            animate()
-                .alpha(0f)
-                .scaleX(0.84f)
-                .scaleY(0.84f)
-                .setDuration(220)
-                .setInterpolator(DecelerateInterpolator())
-                .setListener(object : AnimatorListenerAdapter() {
-                    override fun onAnimationEnd(animation: Animator) {
-                        onEnd()
-                    }
-                })
-                .start()
-        }
-
-        fun setRunningState(tag: String, timerText: String, accentColor: Int) {
-            this.expanded = false
-            this.compactTag = tag
-            this.timerText = timerText
-            this.accentColor = accentColor
-            this.expandProgress = 0f
-            this.curW = compactW
-            this.curH = compactH
-            this.curRadius = dp(18f)
-            stopMarquee()
+        fun running(model: ModelOption, effort: EffortOption, sec: Long, code: String) {
+            if (expanded || closing) return
+            tag = model.shortTag
+            accent = model.accent.toArgb()
+            timer = if (sec>=3600) "%dh%02d".format(sec/3600,sec/60%60) else "%d:%02d".format(sec/60,sec%60)
+            val next = when (code) {
+                "connect", "连接模型" -> "连接"
+                "think", "思考中" -> "思考"
+                "search_web", "联网搜索" -> "搜网"
+                "vscreen", "操控副屏" -> "副屏"
+                "read_file" -> "读档"
+                "view_image", "读取画面" -> "看图"
+                "code" -> "写码"
+                "summarize", "整理回执" -> "汇总"
+                "report" -> "报告"
+                "queue" -> "排队"
+                "retry", "重连重试" -> "重连"
+                else -> ""
+            }
+            if (next!=stage) {
+                previous = if (now()-changed<2200) stage else ""
+                changed = now()
+                stage = next
+            }
+            val target = 104
+            if (target!=compactWidth) {
+                compactWidth = target
+                if (isLaidOut) hitRegion()
+                w.follow(target.toFloat(),.79f,400f)
+                h.follow(37f,.9f,520f)
+                y.follow(3.5f,1f,400f)
+                radius.follow(18.5f,1f,440f)
+            }
             invalidate()
         }
 
-        fun transitionToExpanded(
-            leftBadge: String,
-            rightStatus: String,
-            marqueeText: String,
-            accentColor: Int
-        ) {
-            this.expanded = true
-            this.expandedLeftBadge = leftBadge
-            this.expandedRightStatus = rightStatus
-            this.marqueeText = marqueeText
-            this.accentColor = accentColor
-            this.marqueeTextWidth = marqueePaint.measureText(marqueeText)
-            this.marqueeOffsetPx = 0f
-
-            sizeAnimator?.cancel()
-            val startW = curW
-            val startH = curH
-            val startR = curRadius
-            val targetR = dp(24f)
-
-            sizeAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
-                duration = 380
-                interpolator = OvershootInterpolator(0.85f)
-                addUpdateListener { anim ->
-                    val t = anim.animatedValue as Float
-                    expandProgress = t.coerceIn(0f, 1f)
-                    curW = startW + (expandedW - startW) * t
-                    curH = startH + (expandedH - startH) * t
-                    curRadius = startR + (targetR - startR) * t
-                    invalidate()
-                }
-                addListener(object : AnimatorListenerAdapter() {
-                    override fun onAnimationEnd(animation: Animator) {
-                        expandProgress = 1f
-                        curW = expandedW
-                        curH = expandedH
-                        curRadius = targetR
-                        startMarqueeIfNeeded()
-                        invalidate()
-                    }
-                })
-                start()
+        private val bloom = Choreographer.FrameCallback {
+            if (island===this && !closing) {
+                completed = now()
+                y.follow(43f,.76f,330f)
+                w.follow(356f,.78f,300f)
+                radius.follow(23f,1f,260f)
+                postDelayed(grow,40)
             }
         }
+        private val grow = Runnable { if (!closing) h.follow(70f,.84f,265f) }
 
-        private fun startBreathAnimator() {
-            breathAnimator?.cancel()
-            breathAnimator = ValueAnimator.ofFloat(0.35f, 1f).apply {
-                duration = 950
-                repeatMode = ValueAnimator.REVERSE
-                repeatCount = ValueAnimator.INFINITE
-                addUpdateListener {
-                    breathAlpha = it.animatedValue as Float
-                    if (!expanded) invalidate()
-                }
-                start()
-            }
+        fun expand(model: ModelOption, effort: EffortOption, text: String, failed: Boolean, hold: Long) {
+            if (expanded || closing) return
+            expanded = true
+            badge = "✦ "+model.badgeLabel(effort)
+            action = if (failed) "执行异常 · 查看 ↗" else "已完成 · 点看 ↗"
+            summary = text.replace('\n',' ').trim()
+            accent = if (failed) 0xffff7a8a.toInt() else model.accent.toArgb()
+            edge = LinearGradient(0f,0f,dp(240f),dp(36f),
+                intArrayOf(tint(accent,.75f),0x73ff9ec7,0x2effffff),null,Shader.TileMode.MIRROR)
+            if (isLaidOut) hitRegion()
+            Choreographer.getInstance().postFrameCallback(bloom)
+            postDelayed(auto,hold)
         }
 
-        private fun startMarqueeIfNeeded() {
-            stopMarquee()
-            val visibleBandWidth = expandedW - dp(28f)
-            if (marqueeTextWidth <= visibleBandWidth) {
-                marqueeOffsetPx = 0f
-                marqueeActive = false
-                invalidate()
+        fun dispose() {
+            removeCallbacks(auto)
+            removeCallbacks(grow)
+            Choreographer.getInstance().removeFrameCallback(bloom)
+            axes.forEach { it.stop() }
+            velocity?.recycle()
+            velocity = null
+        }
+
+        private fun collapse(v: Float) {
+            if (closing) return
+            closing = true
+            closingAt = now()
+            hidden = !expanded
+            removeCallbacks(auto)
+            removeCallbacks(grow)
+            val impulse = v.coerceIn(-620f,0f)
+            // Preserve the finger's position. Narrow before crossing back into the status bar.
+            pull.follow(0f,1f,340f)
+            y.follow(5f,.95f,420f,impulse*.45f)
+            w.follow(34f,.95f,640f,impulse*.95f)
+            h.follow(30f,1f,520f,impulse*.2f)
+            radius.follow(15f,1f,340f)
+        }
+
+        override fun onTouchEvent(e: MotionEvent): Boolean {
+            if (closing) return true
+            if (e.actionMasked==MotionEvent.ACTION_DOWN) {
+                if (!touch.contains(e.x.toInt(),e.y.toInt())) return false
+                removeCallbacks(auto)
+                velocity?.recycle()
+                velocity = VelocityTracker.obtain()
+                down = e.rawY
+                dragging = false
+            }
+            velocity?.addMovement(e)
+            val dy = (e.rawY-down)/d
+            if (e.actionMasked==MotionEvent.ACTION_MOVE && (dragging || abs(dy)>6)) {
+                dragging = true
+                val limit = if (dy<0) (if (expanded) 11f else 4f) else 6f
+                pull.move(limit*dy/(abs(dy)+limit*1.6f))
+            }
+            if (e.actionMasked==MotionEvent.ACTION_UP || e.actionMasked==MotionEvent.ACTION_CANCEL) {
+                velocity?.computeCurrentVelocity(1000)
+                val v = (velocity?.yVelocity ?: 0f)/d
+                velocity?.recycle()
+                velocity = null
+                val up = e.actionMasked==MotionEvent.ACTION_UP
+                val tap = up && (!dragging && abs(dy)<12 || dy>=16)
+                if (up && (dy<=-28 || v<=-600)) collapse(v)
+                else if (tap && expanded) {
+                    collapse(0f)
+                    ui.postDelayed({ onTapExpanded() },60)
+                } else {
+                    pull.follow(0f,.78f,720f,v.coerceIn(-120f,120f))
+                    if (expanded) postDelayed(auto,8500)
+                    if (tap) onTapRunning()
+                }
+            }
+            return true
+        }
+
+        private fun tint(color: Int, a: Float) = (color and 0xffffff) or
+            ((Color.alpha(color)*a.coerceIn(0f,1f)).roundToInt() shl 24)
+
+        private fun neck(c: Canvas, cx: Float, top: Float, progress: Float, a: Float) {
+            val u = 1-ramp(progress)
+            if (u<=0 || top<dp(5f)) return
+            val root = dp(14f)*u
+            val foot = root*2.25f
+            val y0 = dp(5f)
+            val y1 = top+dp(3f)
+            val mid = (y0+y1)*.5f
+            ink.color = tint(Color.BLACK,a)
+            c.drawRoundRect(cx-root,y0,cx+root,y0+dp(30f)*u,root,root,ink)
+            path.rewind()
+            path.moveTo(cx-root,y0)
+            path.cubicTo(cx-root,mid,cx-root*.2f,y1,cx-foot,y1)
+            path.lineTo(cx+foot,y1)
+            path.cubicTo(cx+root*.2f,y1,cx+root,mid,cx+root,y0)
+            path.close()
+            c.drawPath(path,ink)
+        }
+
+        override fun onDraw(c: Canvas) {
+            val t = now()
+            val cx = width/2f
+            val top = y.value+pull.value
+            val travel = ((top-3.5f)/39.5f).coerceIn(0f,1f)
+            // Limit the wings until they clear the status icons.
+            val clear = ramp((y.value-26f)/15f)
+            // Continue narrowing while crossing the status bar on the way back.
+            val compactLimit = if (closing && expanded) 34f+70f*ramp((y.value-5f)/21f) else 104f
+            val wide = min(w.value,compactLimit+260f*clear)
+            val center = cx
+            val half = dp(wide*.5f)
+            val r = dp(radius.value)
+            rect.set(center-half,dp(top),center+half,dp(top+h.value))
+            if (closing && wide<72f && faded==0L) faded=t
+            val alpha = if (faded==0L) 1f else 1-((t-faded)/110f).coerceIn(0f,1f)
+            if (alpha<=0) {
+                post { if (island===this) { remove(); if (expanded) onDismissed() } }
                 return
             }
-            marqueeActive = true
-            val gapPx = dp(44f)
-            val cycleDistance = marqueeTextWidth + gapPx
-            val speedPxPerSec = dp(46f)
-            val durationMs = ((cycleDistance / speedPxPerSec) * 1000f).toLong().coerceAtLeast(3200L)
-
-            marqueeAnimator = ValueAnimator.ofFloat(0f, cycleDistance).apply {
-                duration = durationMs
-                startDelay = 800L
-                repeatCount = ValueAnimator.INFINITE
-                repeatMode = ValueAnimator.RESTART
-                interpolator = android.view.animation.LinearInterpolator()
-                addUpdateListener {
-                    marqueeOffsetPx = it.animatedValue as Float
-                    invalidate()
-                }
-                start()
+            val content = if (closing) 1-ramp((t-closingAt)/100f) else 1f
+            val card = if (!expanded) 0f else ramp((wide-162f)/173f)*content
+            ink.style = Paint.Style.FILL
+            ink.shader = null
+            if (expanded || closing) neck(c,cx,rect.top,travel/.72f,alpha)
+            val blend = if (expanded) ramp((travel-.72f)/.28f) else 0f
+            ink.color = tint(ColorUtils.blendARGB(Color.BLACK,0xfc120e1a.toInt(),blend),alpha)
+            c.drawRoundRect(rect,r,r,ink)
+            ink.shader=null
+            if (card>0f) {
+                matrix.setTranslate(dp(((t-completed)%9800)/9800f*480f),0f)
+                edge?.setLocalMatrix(matrix)
+                ink.shader=edge
+                ink.alpha=(255*card*ramp((travel-.72f)/.28f)).roundToInt()
+                ink.strokeWidth=dp(1.1f)
+                ink.style=Paint.Style.STROKE
+                c.drawRoundRect(rect,r,r,ink)
+                ink.style=Paint.Style.FILL
+                ink.shader=null
+                if (stable==0L && abs(w.value-356)<1 && abs(y.value-43)<1 && abs(h.value-70)<1) stable=t
+                val textAlpha=content*ramp((wide-286)/65)*ramp((h.value-46)/19)
+                if (textAlpha>0f) drawCard(c,t,textAlpha)
+            } else if (tag.isNotEmpty() && (!closing || !expanded)) {
+                val a=content*ramp((wide-84)/20)*(1-ramp((top-6)/17))
+                if (a>0f) drawRunning(c,cx,t,a)
             }
+            postInvalidateOnAnimation()
         }
 
-        private fun stopMarquee() {
-            marqueeAnimator?.cancel()
-            marqueeAnimator = null
-            marqueeOffsetPx = 0f
-            marqueeActive = false
+        private fun label(c: Canvas, text: String, x: Float, y: Float, color: Int, size: Float,
+                          font: Typeface, max: Float, align: Paint.Align = Paint.Align.CENTER) {
+            ink.typeface=font
+            ink.textSize=sp(size)
+            ink.textAlign=align
+            val measured=ink.measureText(text)
+            if (measured>max) ink.textSize*=max/measured
+            ink.color=color
+            c.drawText(text,x,y-(ink.ascent()+ink.descent())*.5f,ink)
         }
 
-        fun releaseAnimators() {
-            sizeAnimator?.cancel()
-            breathAnimator?.cancel()
-            marqueeAnimator?.cancel()
+        private fun drawRunning(c: Canvas, cx: Float, t: Long, a: Float) {
+            val mid=rect.centerY()
+            val holeHalf=dp(13f)
+            val wing=rect.width()*.5f-holeHalf
+            val left=cx-holeHalf-wing*.5f
+            val right=cx+holeHalf+wing*.5f
+            ink.typeface=bold
+            ink.textSize=sp(11f)
+            val tagWidth=min(ink.measureText(tag),dp(15f))
+            val dotX=left-(dp(4f)+tagWidth)*.5f
+            val wave=.5f+.5f*sin((t%2200)*Math.PI/1100).toFloat()
+            ink.color=tint(accent,a*.22f)
+            c.drawCircle(dotX,mid,dp(4.2f+wave*1.9f),ink)
+            ink.color=tint(accent,a)
+            c.drawCircle(dotX,mid,dp(2.5f),ink)
+            label(c,tag,left+dp(4.5f),mid,tint(accent,a),11f,bold,dp(15f))
+            val limit=wing-dp(6f)
+            val age=t-changed
+            val showStage=stage.isNotEmpty() && age<2200
+            val phase=ramp((if (showStage || stage.isEmpty()) age else age-2200)/210f)
+            val prior=if (showStage || stage.isEmpty()) previous else stage
+            if (phase<1 && prior.isNotEmpty())
+                label(c,prior,right,mid-dp(6f)*phase,tint(Color.WHITE,a*(1-ramp(phase/.65f))),10.5f,bold,limit)
+            val opacity=if (prior.isEmpty()) 1f else ramp((phase-.35f)/.65f)
+            ink.fontFeatureSettings = if (showStage) null else "tnum"
+            label(c,if (showStage) stage else timer,right,mid+dp(6f)*(1-opacity),
+                tint(0xfff5f0fa.toInt(),a*opacity),10.5f,bold,limit)
+            ink.fontFeatureSettings = null
         }
 
-        override fun onTouchEvent(event: MotionEvent): Boolean {
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    downX = event.rawX
-                    downY = event.rawY
-                    swiped = false
-                    return true
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    val dy = event.rawY - downY
-                    if (!swiped && dy < -dp(22f)) {
-                        swiped = true
-                        onSwipeUp()
-                        return true
-                    }
-                }
-                MotionEvent.ACTION_UP -> {
-                    if (!swiped) {
-                        val dx = abs(event.rawX - downX)
-                        val dy = abs(event.rawY - downY)
-                        if (dx < dp(18f) && dy < dp(18f)) {
-                            onTap(expanded)
-                        }
-                    }
-                    return true
-                }
+        private fun drawCard(c: Canvas, t: Long, a: Float) {
+            val left=rect.left+dp(15f)
+            val right=rect.right-dp(15f)
+            val top=rect.top
+            ink.typeface=bold
+            ink.textSize=sp(11.5f)
+            val badgeWidth=min(ink.measureText(badge)+dp(18f),(right-left)*.57f)
+            ink.color=tint(accent,.18f*a)
+            c.drawRoundRect(left,top+dp(10f),left+badgeWidth,top+dp(30f),dp(10f),dp(10f),ink)
+            label(c,badge,left+badgeWidth*.5f,top+dp(20f),tint(accent,a),11.5f,bold,badgeWidth-dp(16f))
+            label(c,action,right,top+dp(20f),tint(0xb8e6ddf0.toInt(),a),11f,medium,
+                right-left-badgeWidth-dp(6f),Paint.Align.RIGHT)
+            ink.textAlign=Paint.Align.LEFT
+            ink.typeface=medium
+            ink.textSize=sp(13.5f)
+            ink.color=tint(0xfff5f0fa.toInt(),a)
+            val line=top+dp(48f)-(ink.ascent()+ink.descent())*.5f
+            val span=right-left
+            val len=ink.measureText(summary)
+            if (len<=span) {
+                c.drawText(summary,left,line,ink)
+                return
             }
-            return super.onTouchEvent(event)
-        }
-
-        override fun onDraw(canvas: Canvas) {
-            super.onDraw(canvas)
-            val cx = width / 2f
-            val topPad = dp(2f)
-            val left = cx - curW / 2f
-            val right = cx + curW / 2f
-            val top = topPad
-            val bottom = topPad + curH
-
-            pillRect.set(left, top, right, bottom)
-
-            // 1. Pitch-black capsule fill
-            canvas.drawRoundRect(pillRect, curRadius, curRadius, bgPaint)
-
-            // 2. Subtle glowing 1dp model-accent hairline border (~40% alpha)
-            borderPaint.color = (accentColor and 0x00FFFFFF) or 0x66000000
-            canvas.drawRoundRect(pillRect, curRadius, curRadius, borderPaint)
-
-            // 3. Clip inner content cleanly to the pill silhouette
-            canvas.save()
-            clipPath.reset()
-            clipPath.addRoundRect(pillRect, curRadius, curRadius, Path.Direction.CW)
-            canvas.clipPath(clipPath)
-
-            if (expandProgress < 0.35f) {
-                drawCompactContent(canvas, left, right, top, bottom, cx, 1f - expandProgress * 2.5f)
-            } else {
-                val alphaFactor = ((expandProgress - 0.35f) / 0.65f).coerceIn(0f, 1f)
-                drawExpandedContent(canvas, left, right, top, bottom, cx, alphaFactor)
+            val stride=len+dp(48f)
+            val offset=if (stable==0L) 0f else (t-stable-800L).coerceAtLeast(0L)*dp(42f)/1000f%stride
+            val y0=top+dp(33f)
+            val y1=top+dp(64f)
+            val layer=c.saveLayer(left,y0,right,y1,null)
+            c.clipRect(left,y0,right,y1)
+            c.drawText(summary,left-offset,line,ink)
+            if (stride-offset<span) c.drawText(summary,left-offset+stride,line,ink)
+            // Keep the first glyph solid until it starts scrolling off the card.
+            val fadeLeft=min(offset,dp(20f))
+            if (featherWidth!=span || featherLeft!=fadeLeft) {
+                featherLeft=fadeLeft
+                featherWidth=span
+                val f=dp(20f)/span
+                feather=LinearGradient(left,0f,right,0f,intArrayOf(0,Color.BLACK,Color.BLACK,0),
+                    floatArrayOf(0f,fadeLeft/span,1-f,1f),Shader.TileMode.CLAMP)
             }
-
-            canvas.restore()
+            mask.shader=feather
+            c.drawRect(left,y0,right,y1,mask)
+            c.restoreToCount(layer)
         }
-
-        private fun drawCompactContent(
-            canvas: Canvas,
-            left: Float,
-            right: Float,
-            top: Float,
-            bottom: Float,
-            cx: Float,
-            alphaFactor: Float
-        ) {
-            val a = (alphaFactor.coerceIn(0f, 1f) * 255f).toInt()
-            val midY = (top + bottom) / 2f
-            val holeHalf = max(dp(14f), cutoutWidthPx / 2f + dp(4f))
-
-            // Left wing: breathing accent dot + short tag (e.g. "氢·L")
-            val leftWingCenter = (left + (cx - holeHalf)) / 2f
-            val tagW = tagPaint.measureText(compactTag)
-            val dotR = dp(3f)
-            val gap = dp(5f)
-            val totalLeftW = dotR * 2f + gap + tagW
-            val startX = leftWingCenter - totalLeftW / 2f
-
-            dotPaint.color = accentColor
-            dotPaint.alpha = (breathAlpha * a).toInt()
-            canvas.drawCircle(startX + dotR, midY, dotR, dotPaint)
-
-            tagPaint.alpha = a
-            val tagBaseline = midY - (tagPaint.descent() + tagPaint.ascent()) / 2f
-            canvas.drawText(compactTag, startX + dotR * 2f + gap, tagBaseline, tagPaint)
-
-            // Center cutout zone (cx - holeHalf .. cx + holeHalf) stays pure pitch-black!
-
-            // Right wing: crisp tabular timer ("00:08")
-            val rightWingCenter = ((cx + holeHalf) + right) / 2f
-            val timerW = timerPaint.measureText(timerText)
-            timerPaint.alpha = a
-            val timerBaseline = midY - (timerPaint.descent() + timerPaint.ascent()) / 2f
-            canvas.drawText(timerText, rightWingCenter - timerW / 2f, timerBaseline, timerPaint)
-        }
-
-        private fun drawExpandedContent(
-            canvas: Canvas,
-            left: Float,
-            right: Float,
-            top: Float,
-            bottom: Float,
-            cx: Float,
-            alphaFactor: Float
-        ) {
-            val a = (alphaFactor.coerceIn(0f, 1f) * 255f).toInt()
-
-            // Upper tier: y = top .. top + 36dp (wraps physical punch-hole cleanly!)
-            val upperMidY = top + dp(18f)
-            val padH = dp(14f)
-            val holeClearHalf = max(dp(20f), cutoutWidthPx / 2f + dp(9f))
-
-            // Left of physical lens: "✦ 氢基米 · Low"
-            badgePaint.color = accentColor
-            badgePaint.alpha = a
-            val badgeBaseline = upperMidY - (badgePaint.descent() + badgePaint.ascent()) / 2f
-            canvas.save()
-            canvas.clipRect(left + padH, top, cx - holeClearHalf, top + dp(36f))
-            canvas.drawText(expandedLeftBadge, left + padH, badgeBaseline, badgePaint)
-            canvas.restore()
-
-            // Right of physical lens: "已完成 · 点看 ↗"
-            statusPaint.alpha = a
-            val statusW = statusPaint.measureText(expandedRightStatus)
-            val statusBaseline = upperMidY - (statusPaint.descent() + statusPaint.ascent()) / 2f
-            canvas.save()
-            canvas.clipRect(cx + holeClearHalf, top, right - padH, top + dp(36f))
-            canvas.drawText(expandedRightStatus, right - padH - statusW, statusBaseline, statusPaint)
-            canvas.restore()
-
-            // Subtle hairline divider right at y = top + 37dp
-            val dividerY = top + dp(37f)
-            dividerPaint.alpha = (0x1E * alphaFactor).toInt()
-            canvas.drawRect(left + padH, dividerY, right - padH, dividerY + dp(0.75f), dividerPaint)
-
-            // Lower marquee tier: y = top + 39dp .. bottom (screen y >= 43dp, STRICTLY below holeBottom=39.6dp!)
-            val bandLeft = left + padH
-            val bandRight = right - padH
-            val bandTop = dividerY + dp(2f)
-            val bandMidY = (bandTop + bottom - dp(2f)) / 2f
-            val marqueeBaseline = bandMidY - (marqueePaint.descent() + marqueePaint.ascent()) / 2f
-
-            canvas.save()
-            canvas.clipRect(bandLeft, bandTop, bandRight, bottom)
-            marqueePaint.alpha = a
-            if (marqueeActive) {
-                val gapPx = dp(44f)
-                val x1 = bandLeft - marqueeOffsetPx
-                val x2 = x1 + marqueeTextWidth + gapPx
-                canvas.drawText(marqueeText, x1, marqueeBaseline, marqueePaint)
-                canvas.drawText(marqueeText, x2, marqueeBaseline, marqueePaint)
-
-                // Soft left & right edge fades into pitch-black capsule
-                val fadeW = dp(18f)
-                fadePaint.shader = LinearGradient(
-                    bandLeft, 0f, bandLeft + fadeW, 0f,
-                    Color.parseColor("#FF08060C"), Color.TRANSPARENT, Shader.TileMode.CLAMP
-                )
-                canvas.drawRect(bandLeft, bandTop, bandLeft + fadeW, bottom, fadePaint)
-
-                fadePaint.shader = LinearGradient(
-                    bandRight - fadeW, 0f, bandRight, 0f,
-                    Color.TRANSPARENT, Color.parseColor("#FF08060C"), Shader.TileMode.CLAMP
-                )
-                canvas.drawRect(bandRight - fadeW, bandTop, bandRight, bottom, fadePaint)
-            } else {
-                canvas.drawText(marqueeText, bandLeft, marqueeBaseline, marqueePaint)
-            }
-            canvas.restore()
-        }
-    }
-
-    companion object {
-        private const val TAG = "NeonIsland"
-        private val COLOR_H = Color.parseColor("#FF7FE0C2")
-        private val COLOR_ERR = Color.parseColor("#FFFF7A8A")
     }
 }

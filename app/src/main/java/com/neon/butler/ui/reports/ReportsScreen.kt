@@ -415,6 +415,7 @@ private fun ReportReaderView(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
+            com.neon.butler.ui.components.CopyButton(report.content)
             IconButton(onClick = { onDelete(report) }) {
                 Icon(
                     imageVector = Icons.Rounded.DeleteOutline,

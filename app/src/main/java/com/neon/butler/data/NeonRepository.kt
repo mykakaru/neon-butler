@@ -48,9 +48,13 @@ class NeonRepository(private val context: Context) {
         }
     }
 
-    fun getDefaultModel(): ModelOption = ModelOption.DEFAULT
+    fun getDefaultModel() = ModelOption.fromId(prefs.getString("model", null))
 
-    fun getDefaultEffort(): EffortOption = EffortOption.DEFAULT
+    fun getDefaultEffort() = EffortOption.fromId(prefs.getString("desiredEffort", null))
+
+    fun rememberSelection(model: ModelOption, desired: EffortOption) {
+        prefs.edit().putString("model", model.id).putString("desiredEffort", desired.id).apply()
+    }
 
     fun getVoiceOutputFile(): File {
         ensureDirs()
@@ -87,12 +91,7 @@ class NeonRepository(private val context: Context) {
             val raw = stateFile.readText(Charsets.UTF_8).trim()
             if (raw.isEmpty()) deriveStateFromReports() else {
                 val st = json.decodeFromString<NeonState>(raw)
-                // Guard against stale "running" > 26 min
-                val guarded = if (st.status == "running" && st.startedAt > 0 && System.currentTimeMillis() - st.startedAt > 26 * 60_000L) {
-                    st.copy(status = "idle")
-                } else {
-                    st
-                }
+                val guarded = st
                 // Backfill latestReceipt from report if absent in older state JSON
                 if (guarded.latestReceipt.isBlank() && guarded.latestReport.isNotBlank()) {
                     val f = File(guarded.latestReport)
@@ -136,7 +135,9 @@ class NeonRepository(private val context: Context) {
     fun saveState(state: NeonState) {
         ensureDirs()
         runCatching {
-            stateFile.writeText(json.encodeToString(state), Charsets.UTF_8)
+            val tmp = File(rootDir, ".state."+UUID.randomUUID()+".tmp")
+            tmp.writeText(json.encodeToString(state), Charsets.UTF_8)
+            android.system.Os.rename(tmp.absolutePath, stateFile.absolutePath)
         }
     }
 
@@ -262,7 +263,7 @@ class NeonRepository(private val context: Context) {
                 val inner = line.substringAfter("：").trim()
                 val cliMatch = Regex("""`([^`]+)`""").find(inner)?.groupValues?.getOrNull(1)
                 modelOpt = ModelOption.fromCliModel(cliMatch ?: inner)
-                effortOpt = EffortOption.fromCliModel(cliMatch ?: inner)
+                effortOpt = EffortOption.fromId(line.substringAfterLast("·", "").trim().ifEmpty { (cliMatch ?: inner).substringAfterLast('-') })
                 modelLabel = modelOpt.badgeLabel(effortOpt)
                 continue
             }
@@ -407,7 +408,9 @@ class NeonRepository(private val context: Context) {
         val cur = loadState()
         saveState(
             cur.copy(
-                status = "running",
+                status = "running", jobId = jobId, stage = "connect", heartbeatAt = 0L, stageAt = now,
+                latestLog = "", errorDetail = "", exitCode = null, latestReport = "",
+                latestSummary = "", latestReceipt = "", unread = false,
                 model = model.label,
                 modelId = resolvedCliModel,
                 effort = clampedEffort.id,
@@ -435,7 +438,7 @@ class NeonRepository(private val context: Context) {
             executablePath = "/data/data/com.termux/files/usr/bin/python3",
             arguments = args.toTypedArray(),
             background = true
-        )
+        ).also { if (it) rememberSelection(model, effort) }
     }
 
     fun stopCurrentTask(): Boolean {
@@ -502,6 +505,7 @@ class NeonRepository(private val context: Context) {
         return runCatching { File(filePath).readText(Charsets.UTF_8) }.getOrNull()
     }
 
+    private var lastHealthRequest = 0L
     suspend fun checkHealth(): HealthState = withContext(Dispatchers.IO) {
         val vscreenUp = try {
             Socket().use { s ->
@@ -513,20 +517,24 @@ class NeonRepository(private val context: Context) {
         }
 
         var agyOk = true
+        var health = HealthJson()
         if (healthFile.exists()) {
             runCatching {
                 val h = json.decodeFromString<HealthJson>(healthFile.readText(Charsets.UTF_8))
                 agyOk = h.agyOk
+                health = h
             }
         }
-        if (!healthFile.exists() || System.currentTimeMillis() - healthFile.lastModified() > 5 * 60_000L) {
+        val now = System.currentTimeMillis()
+        if (now - health.checkedAt > 5 * 60_000L && now-lastHealthRequest > 30_000L) {
+            lastHealthRequest = now
             runTermuxCommand(
                 executablePath = "/data/data/com.termux/files/home/neon-agent/check_health.sh",
                 arguments = emptyArray(),
                 background = true
             )
         }
-        HealthState(agyOk = agyOk, vscreenOk = vscreenUp)
+        HealthState(checkedAt = health.checkedAt, gptOk = health.gptOk, agyOk = agyOk, vscreenOk = vscreenUp || health.vscreenOk && now-health.checkedAt < 300_000L)
     }
 
     fun runTermuxCommand(

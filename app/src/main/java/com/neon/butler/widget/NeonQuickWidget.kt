@@ -56,6 +56,8 @@ import com.neon.butler.MainActivity
 import com.neon.butler.R
 import com.neon.butler.data.EffortOption
 import com.neon.butler.data.ModelOption
+import com.neon.butler.data.StageLabels
+import androidx.compose.ui.graphics.toArgb
 import com.neon.butler.data.NeonRepository
 import com.neon.butler.data.NeonState
 import com.neon.butler.ui.quickask.QuickAskActivity
@@ -132,7 +134,7 @@ class NeonQuickWidget : GlanceAppWidget() {
         val effort = EffortOption.fromId(
             state.effort.ifBlank { EffortOption.fromCliModel(state.modelId).id }
         )
-        val compactTag = model.compactLabel(effort)
+        val compactTag = model.islandTag(effort)
         val timeText = formatShortHm(state.updatedAt)
 
         Box(
@@ -305,6 +307,11 @@ class NeonQuickWidget : GlanceAppWidget() {
 
                     if (state.status == "running") {
                         val rv = RemoteViews(context.packageName, R.layout.widget_running_pulse).apply {
+                            setTextViewText(R.id.running_stage_text, StageLabels.long(state.stage))
+                            setInt(R.id.running_stage_dot, "setColorFilter", model.accent.toArgb())
+                            setTextColor(R.id.running_stage_text, model.accent.toArgb())
+                            setChronometer(R.id.running_elapsed, android.os.SystemClock.elapsedRealtime() -
+                                (System.currentTimeMillis() - state.startedAt).coerceAtLeast(0), null, true)
                             setTextViewText(
                                 R.id.running_task_text,
                                 state.task.ifBlank { "后台正在处理指令…" }
@@ -489,7 +496,7 @@ class NeonQuickWidget : GlanceAppWidget() {
 
     @Composable
     private fun StatusPill(state: NeonState, model: ModelOption, effort: EffortOption) {
-        val shortModel = model.compactLabel(effort)
+        val shortModel = model.islandTag(effort)
         val isRunning = state.status == "running"
         val (dotColor, label) = when (state.status) {
             "running" -> COLOR_STATE_RUN to "执行中 · $shortModel"

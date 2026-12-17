@@ -1,138 +1,30 @@
-<?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:id="@+id/running_pulse_root"
-    android:layout_width="match_parent"
-    android:layout_height="wrap_content"
-    android:orientation="vertical"
-    android:paddingTop="2dp">
-
-    <ViewFlipper
-        android:id="@+id/running_flipper"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:autoStart="true"
-        android:flipInterval="480"
-        android:inAnimation="@android:anim/fade_in"
-        android:outAnimation="@android:anim/fade_out">
-
-        <!-- Frame 1 -->
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="vertical">
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="5dp"
-                android:orientation="horizontal">
-                <FrameLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1.4" android:background="@drawable/bg_wave_active" />
-                <FrameLayout android:layout_width="4dp" android:layout_height="match_parent" />
-                <FrameLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="@drawable/bg_wave_dim" />
-                <FrameLayout android:layout_width="4dp" android:layout_height="match_parent" />
-                <FrameLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="@drawable/bg_wave_dim" />
-                <FrameLayout android:layout_width="4dp" android:layout_height="match_parent" />
-                <FrameLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="@drawable/bg_wave_dim" />
-            </LinearLayout>
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:paddingTop="6dp"
-                android:text="✦ 正在思考并处理指令 ·"
-                android:textColor="#FFC9A7FF"
-                android:textSize="11.5sp"
-                android:textStyle="bold" />
-        </LinearLayout>
-
-        <!-- Frame 2 -->
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="vertical">
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="5dp"
-                android:orientation="horizontal">
-                <FrameLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="@drawable/bg_wave_dim" />
-                <FrameLayout android:layout_width="4dp" android:layout_height="match_parent" />
-                <FrameLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1.4" android:background="@drawable/bg_wave_active" />
-                <FrameLayout android:layout_width="4dp" android:layout_height="match_parent" />
-                <FrameLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="@drawable/bg_wave_dim" />
-                <FrameLayout android:layout_width="4dp" android:layout_height="match_parent" />
-                <FrameLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="@drawable/bg_wave_dim" />
-            </LinearLayout>
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:paddingTop="6dp"
-                android:text="✦ 正在思考并处理指令 ··"
-                android:textColor="#FFD5B3F8"
-                android:textSize="11.5sp"
-                android:textStyle="bold" />
-        </LinearLayout>
-
-        <!-- Frame 3 -->
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="vertical">
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="5dp"
-                android:orientation="horizontal">
-                <FrameLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="@drawable/bg_wave_dim" />
-                <FrameLayout android:layout_width="4dp" android:layout_height="match_parent" />
-                <FrameLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="@drawable/bg_wave_dim" />
-                <FrameLayout android:layout_width="4dp" android:layout_height="match_parent" />
-                <FrameLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1.4" android:background="@drawable/bg_wave_active" />
-                <FrameLayout android:layout_width="4dp" android:layout_height="match_parent" />
-                <FrameLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="@drawable/bg_wave_dim" />
-            </LinearLayout>
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:paddingTop="6dp"
-                android:text="✦ 正在思考并处理指令 ···"
-                android:textColor="#FFE8A9DF"
-                android:textSize="11.5sp"
-                android:textStyle="bold" />
-        </LinearLayout>
-
-        <!-- Frame 4 -->
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="vertical">
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="5dp"
-                android:orientation="horizontal">
-                <FrameLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="@drawable/bg_wave_dim" />
-                <FrameLayout android:layout_width="4dp" android:layout_height="match_parent" />
-                <FrameLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="@drawable/bg_wave_dim" />
-                <FrameLayout android:layout_width="4dp" android:layout_height="match_parent" />
-                <FrameLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:background="@drawable/bg_wave_dim" />
-                <FrameLayout android:layout_width="4dp" android:layout_height="match_parent" />
-                <FrameLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1.4" android:background="@drawable/bg_wave_active" />
-            </LinearLayout>
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:paddingTop="6dp"
-                android:text="✦ 完成后将推送至顶部消息岛"
-                android:textColor="#FFFF9EC7"
-                android:textSize="11.5sp"
-                android:textStyle="bold" />
-        </LinearLayout>
-    </ViewFlipper>
-
-    <TextView
-        android:id="@+id/running_task_text"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:paddingTop="5dp"
-        android:lineSpacingExtra="2dp"
-        android:maxLines="3"
-        android:ellipsize="end"
-        android:textColor="#CCE6DDF0"
-        android:textSize="11.5sp" />
-
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/running_pulse_root" android:layout_width="match_parent"
+    android:layout_height="wrap_content" android:orientation="vertical" android:paddingTop="2dp">
+  <ViewFlipper android:layout_width="match_parent" android:layout_height="3dp"
+      android:flipInterval="180" android:autoStart="true">
+      <ImageView android:layout_width="match_parent" android:layout_height="3dp" android:src="@drawable/widget_comet_0" android:scaleType="fitXY"/>
+      <ImageView android:layout_width="match_parent" android:layout_height="3dp" android:src="@drawable/widget_comet_1" android:scaleType="fitXY"/>
+      <ImageView android:layout_width="match_parent" android:layout_height="3dp" android:src="@drawable/widget_comet_2" android:scaleType="fitXY"/>
+      <ImageView android:layout_width="match_parent" android:layout_height="3dp" android:src="@drawable/widget_comet_3" android:scaleType="fitXY"/>
+      <ImageView android:layout_width="match_parent" android:layout_height="3dp" android:src="@drawable/widget_comet_4" android:scaleType="fitXY"/>
+      <ImageView android:layout_width="match_parent" android:layout_height="3dp" android:src="@drawable/widget_comet_5" android:scaleType="fitXY"/>
+      <ImageView android:layout_width="match_parent" android:layout_height="3dp" android:src="@drawable/widget_comet_6" android:scaleType="fitXY"/>
+      <ImageView android:layout_width="match_parent" android:layout_height="3dp" android:src="@drawable/widget_comet_7" android:scaleType="fitXY"/>
+  </ViewFlipper>
+  <LinearLayout android:layout_width="match_parent" android:layout_height="18dp"
+      android:layout_marginTop="7dp" android:gravity="center_vertical" android:orientation="horizontal">
+    <ImageView android:id="@+id/running_stage_dot" android:layout_width="6dp" android:layout_height="6dp"
+        android:src="@drawable/dot_6dp" />
+    <TextView android:id="@+id/running_stage_text" android:layout_width="0dp" android:layout_weight="1"
+        android:layout_height="wrap_content" android:layout_marginStart="6dp"
+        android:maxLines="1" android:ellipsize="end"
+        android:textColor="#FFC9A7FF" android:textSize="12sp" android:textStyle="bold" />
+    <Chronometer android:id="@+id/running_elapsed" android:layout_width="wrap_content"
+        android:layout_height="wrap_content" android:textColor="#80E6DDF0" android:textSize="11sp"
+        android:fontFeatureSettings="tnum" />
+  </LinearLayout>
+  <TextView android:id="@+id/running_task_text" android:layout_width="match_parent"
+      android:layout_height="wrap_content" android:layout_marginTop="4dp"
+      android:lineSpacingExtra="2dp" android:maxLines="3" android:ellipsize="end"
+      android:textColor="#D9F5F0FA" android:textSize="12sp" />
 </LinearLayout>

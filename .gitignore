@@ -2,7 +2,7 @@
 .gradle/
 .idea/
 .kotlin/
-local.properties
+local[.]properties
 **/build/
 captures/
 .externalNativeBuild/

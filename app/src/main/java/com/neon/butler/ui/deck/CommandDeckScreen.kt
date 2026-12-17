@@ -107,15 +107,24 @@ fun CommandDeckScreen(
     var editingCard by remember { mutableStateOf<PresetCard?>(null) }
     var isCreatingNew by remember { mutableStateOf(false) }
     var showStopConfirm by remember { mutableStateOf(false) }
-    var quickInput by remember { mutableStateOf("") }
-    var quickModel by remember { mutableStateOf(ModelOption.DEFAULT) }
-    var quickEffort by remember { mutableStateOf(EffortOption.DEFAULT) }
+    var quickModel by remember { mutableStateOf(repo.getDefaultModel()) }
+    var quickEffort by remember { mutableStateOf(repo.getDefaultEffort()) }
+    androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
+        quickModel = repo.getDefaultModel()
+        quickEffort = repo.getDefaultEffort()
+        onPauseOrDispose {}
+    }
+    fun ask(mode: String) {
+        view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+        context.startActivity(Intent(context, QuickAskActivity::class.java).putExtra(QuickAskActivity.EXTRA_MODE, mode))
+    }
 
     LaunchedEffect(Unit) {
         health = repo.checkHealth()
         while (true) {
             neonState = repo.loadState()
-            delay(3000)
+            delay(1000)
+            health = repo.checkHealth()
         }
     }
 
@@ -186,7 +195,7 @@ fun CommandDeckScreen(
                             context.startActivity(intent)
                         } else {
                             val m = ModelOption.fromId(card.modelId)
-                            val e = m.clampEffort(EffortOption.fromId(card.effortId))
+                            val e = EffortOption.fromId(card.effortId)
                             repo.dispatchTask(card.template, m, e)
                             neonState = repo.loadState()
                             Toast.makeText(context, "已交给 ${m.badgeLabel(e)}，结果将在消息岛同步", Toast.LENGTH_SHORT).show()
@@ -218,87 +227,23 @@ fun CommandDeckScreen(
             }
         }
 
-        // 5. Collapsible Single-Line Quick Input Bar docked above floating nav bar
-        Row(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .padding(
-                    start = 16.dp,
-                    end = 16.dp,
-                    bottom = bottomPadding.calculateBottomPadding() + 8.dp
-                )
-                .height(52.dp)
-                .clip(RoundedCornerShape(26.dp))
-                .background(NeonTokens.Surface1)
-                .border(1.dp, NeonTokens.Outline, RoundedCornerShape(26.dp))
-                .padding(start = 14.dp, end = 6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(34.dp)
-                    .clip(CircleShape)
-                    .background(NeonTokens.FillGhost)
-                    .clickable {
-                        val intent = Intent(context, QuickAskActivity::class.java).apply {
-                            putExtra(QuickAskActivity.EXTRA_MODE, QuickAskActivity.MODE_VOICE)
-                        }
-                        context.startActivity(intent)
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Mic,
-                    contentDescription = "语音速问",
-                    tint = NeonTokens.AccentNeon,
-                    modifier = Modifier.size(18.dp)
-                )
+        Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+            .padding(start=16.dp,end=16.dp,bottom=bottomPadding.calculateBottomPadding()+8.dp)
+            .height(52.dp).clip(CircleShape).background(NeonTokens.Surface1)
+            .border(1.dp, NeonTokens.Outline, CircleShape).clickable { ask(QuickAskActivity.MODE_TEXT) }
+            .padding(horizontal=8.dp), verticalAlignment=Alignment.CenterVertically,
+            horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+            Box(Modifier.size(36.dp).clip(CircleShape).background(NeonTokens.FillGhost)
+                .clickable { ask(QuickAskActivity.MODE_VOICE) },contentAlignment=Alignment.Center) {
+                Icon(Icons.Rounded.Mic,"语音",tint=NeonTokens.AccentNeon,modifier=Modifier.size(18.dp))
             }
-            Spacer(modifier = Modifier.width(10.dp))
-            Box(
-                modifier = Modifier.weight(1f),
-                contentAlignment = Alignment.CenterStart
-            ) {
-                if (quickInput.isEmpty()) {
-                    Text(
-                        text = "直接交代一句给 ${quickModel.badgeLabel(quickEffort)}…",
-                        fontSize = 14.sp,
-                        color = NeonTokens.Text3,
-                        maxLines = 1
-                    )
-                }
-                BasicTextField(
-                    value = quickInput,
-                    onValueChange = { quickInput = it },
-                    singleLine = true,
-                    textStyle = TextStyle(fontSize = 14.sp, color = NeonTokens.Text1),
-                    cursorBrush = SolidColor(NeonTokens.AccentNeon),
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-            Spacer(modifier = Modifier.width(6.dp))
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .alpha(if (quickInput.isNotBlank()) 1f else 0.3f)
-                    .clip(CircleShape)
-                    .background(NeonTokens.AccentNeon)
-                    .clickable(enabled = quickInput.isNotBlank()) {
-                        view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
-                        repo.dispatchTask(quickInput.trim(), quickModel, quickEffort)
-                        quickInput = ""
-                        neonState = repo.loadState()
-                        Toast.makeText(context, "已交给 ${quickModel.badgeLabel(quickEffort)}，结果将在消息岛同步", Toast.LENGTH_SHORT).show()
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.ArrowUpward,
-                    contentDescription = "派发",
-                    tint = NeonTokens.OnAccent,
-                    modifier = Modifier.size(20.dp)
-                )
+            Box(Modifier.size(8.dp).background(quickModel.accent,CircleShape))
+            Text("交代一句给 "+quickModel.label+"…",Modifier.weight(1f),color=quickModel.accent,fontSize=14.sp,maxLines=1)
+            Text(quickModel.clampEffort(quickEffort).shortLabel,
+                Modifier.background(NeonTokens.FillGhost,RoundedCornerShape(6.dp)).padding(horizontal=6.dp),
+                color=NeonTokens.Text2,fontSize=11.sp)
+            Box(Modifier.size(36.dp).background(quickModel.accent,CircleShape),contentAlignment=Alignment.Center) {
+                Icon(Icons.Rounded.ArrowUpward,"输入",tint=NeonTokens.OnAccent,modifier=Modifier.size(18.dp))
             }
         }
     }
@@ -378,17 +323,21 @@ private fun HealthStatusCard(
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(20.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            HealthDotItem("Agy Ultra", health.agyOk, errAlpha)
+            HealthDotItem("Agy", health.agyOk, errAlpha)
+            HealthDotItem("GPT", health.gptOk, errAlpha)
             HealthDotItem("VScreen", health.vscreenOk, errAlpha)
+            if (health.checkedAt>0L) Text("检查于 "+android.text.format.DateFormat.format("HH:mm",health.checkedAt),color=NeonTokens.Text3,fontSize=10.5.sp)
         }
 
         if (state.status == "running") {
             Spacer(modifier = Modifier.height(12.dp))
+            var now by remember { mutableStateOf(System.currentTimeMillis()) }
+            LaunchedEffect(state.startedAt) { while(true) { now=System.currentTimeMillis(); delay(1000) } }
             val elapsedSec = if (state.startedAt > 0) {
-                ((System.currentTimeMillis() - state.startedAt) / 1000L).coerceAtLeast(0L)
+                ((now - state.startedAt) / 1000L).coerceAtLeast(0L)
             } else 0L
             val elapsedStr = String.format(Locale.US, "%02d:%02d", elapsedSec / 60, elapsedSec % 60)
 
@@ -417,7 +366,7 @@ private fun HealthStatusCard(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "${state.model} · $elapsedStr",
+                        text = "● "+com.neon.butler.data.StageLabels.long(state.stage)+" · $elapsedStr",
                         style = TextStyle(
                             fontSize = 12.sp,
                             color = NeonTokens.Text2,
@@ -666,75 +615,7 @@ private fun PresetEditorSheet(
                 )
             }
 
-            // 4-model segmented row
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                ModelOption.entries.forEach { opt ->
-                    val sel = model == opt
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(36.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(if (sel) opt.accent.copy(alpha = 0.2f) else NeonTokens.Surface2)
-                            .border(
-                                1.dp,
-                                if (sel) opt.accent else Color.Transparent,
-                                RoundedCornerShape(12.dp)
-                            )
-                            .clickable {
-                                model = opt
-                                effort = opt.clampEffort(effort)
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = opt.label,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = if (sel) opt.accent else NeonTokens.Text2
-                        )
-                    }
-                }
-            }
-
-            // 4-effort segmented row
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                EffortOption.entries.forEach { opt ->
-                    val supported = opt != EffortOption.XHIGH || model.supportsXHigh
-                    val sel = supported && model.clampEffort(effort) == opt
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(30.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (sel) model.accent.copy(alpha = 0.2f) else NeonTokens.Surface2)
-                            .border(
-                                1.dp,
-                                if (sel) model.accent else Color.Transparent,
-                                RoundedCornerShape(10.dp)
-                            )
-                            .clickable(enabled = supported) { effort = opt },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = opt.shortLabel,
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = when {
-                                sel -> model.accent
-                                supported -> NeonTokens.Text2
-                                else -> NeonTokens.Text3.copy(alpha = 0.35f)
-                            }
-                        )
-                    }
-                }
-            }
+            com.neon.butler.ui.components.ModelPicker(model, effort, { model=it }, { effort=it })
 
             // Template label + Insert {输入} chip
             Row(
@@ -824,7 +705,7 @@ private fun PresetEditorSheet(
                                     emoji = emoji.ifBlank { "⚡" },
                                     title = title.trim(),
                                     modelId = model.id,
-                                    effortId = model.clampEffort(effort).id,
+                                    effortId = effort.id,
                                     template = template.trim(),
                                     directSend = directSend
                                 )

@@ -27,6 +27,7 @@
 
     <application
         android:name=".NeonButlerApp"
+        android:enableOnBackInvokedCallback="true"
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
@@ -53,7 +54,7 @@
             android:taskAffinity=".quickask"
             android:excludeFromRecents="true"
             android:launchMode="singleTask"
-            android:windowSoftInputMode="adjustResize"
+            android:windowSoftInputMode="adjustResize|stateHidden"
             android:theme="@style/Theme.NeonButler.Overlay" />
 
         <activity
@@ -61,9 +62,14 @@
             android:exported="true"
             android:taskAffinity=".receipt"
             android:excludeFromRecents="true"
-            android:launchMode="singleTop"
+            android:launchMode="standard"
             android:windowSoftInputMode="adjustResize"
             android:theme="@style/Theme.NeonButler.Overlay" />
+
+        <provider android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.files" android:exported="false" android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/report_paths"/>
+        </provider>
 
         <service
             android:name=".service.NeonTaskMonitorService"

@@ -25,7 +25,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.ClickableText
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.text.selection.DisableSelection
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.withLink
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Navigation
 import androidx.compose.material.icons.rounded.OpenInNew
@@ -57,21 +61,13 @@ private sealed interface MdBlock {
     data class Paragraph(val text: String) : MdBlock
     data class Bullet(val text: String) : MdBlock
     data class Quote(val text: String) : MdBlock
-    data class CodeBlock(val code: String) : MdBlock
+    data class CodeBlock(val code: String, val language: String) : MdBlock
     data class Table(val headers: List<String>, val rows: List<List<String>>) : MdBlock
     data object Divider : MdBlock
 }
 
-private data class DeepLinkAction(
-    val url: String,
-    val label: String,
-    val icon: ImageVector,
-    val appName: String
-)
-
-private val DEEP_LINK_REGEX = Regex(
-    """(?:\[([^\]]+)\]\()?((?:androidamap|taobao|openapp\.jdmobile|pinduoduo)://[^\s\)\]>]+)\)?"""
-)
+private val target = """(?:https?|file|androidamap|amapuri|taobao|tbopen|openapp\.jdmobile|pinduoduo|weixin)://[^\s`"'，。；、)\]]+|(?:/sdcard|/storage/emulated/0)/[^\s`"'，。；、)\]]+|[\w.-]+\.(?:md|log|json|txt|m4a|mp3|wav|html|pdf|jpg|png)\b"""
+private val links = Regex(target, RegexOption.IGNORE_CASE)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -81,10 +77,10 @@ fun MarkdownReportView(
 ) {
     val context = LocalContext.current
     val blocks = remember(markdown) { parseMarkdown(markdown) }
-    val deepLinks = remember(markdown) { extractDeepLinks(markdown) }
+    val paths = remember(markdown) { links.findAll(markdown).map { it.value.trimEnd('.',',',')') }.toList() }
 
+    SelectionContainer(modifier) {
     Column(
-        modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         blocks.forEach { block ->
@@ -110,73 +106,11 @@ fun MarkdownReportView(
                     )
                 }
 
-                is MdBlock.Paragraph -> {
-                    val blockDeepLinks = extractDeepLinks(block.text)
-                    val cleanText = stripDeepLinkUrls(block.text)
-                    if (cleanText.isNotBlank()) {
-                        InlineMarkdownText(
-                            text = cleanText,
-                            style = TextStyle(
-                                fontSize = 15.sp,
-                                lineHeight = 24.sp,
-                                color = NeonTokens.Text1
-                            ),
-                            onOpenUrl = { openExternalUri(context, it, "链接") }
-                        )
-                    }
-                    if (blockDeepLinks.isNotEmpty()) {
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.padding(top = 4.dp)
-                        ) {
-                            blockDeepLinks.forEach { action ->
-                                DeepLinkChip(action = action) {
-                                    openExternalUri(context, action.url, action.appName)
-                                }
-                            }
-                        }
-                    }
+                is MdBlock.Paragraph -> Text(buildInlineAnnotated(block.text),color=NeonTokens.Text1,fontSize=15.sp,lineHeight=24.sp)
+                is MdBlock.Bullet -> Row {
+                    Text("•  ",color=NeonTokens.AccentNeon)
+                    Text(buildInlineAnnotated(block.text),color=NeonTokens.Text1,fontSize=15.sp,lineHeight=24.sp)
                 }
-
-                is MdBlock.Bullet -> {
-                    val blockDeepLinks = extractDeepLinks(block.text)
-                    val cleanText = stripDeepLinkUrls(block.text)
-                    Column {
-                        Row(modifier = Modifier.fillMaxWidth()) {
-                            Text(
-                                text = "•",
-                                color = NeonTokens.AccentNeon,
-                                fontSize = 15.sp,
-                                modifier = Modifier.padding(end = 8.dp, top = 1.dp)
-                            )
-                            InlineMarkdownText(
-                                text = cleanText.ifBlank { block.text },
-                                style = TextStyle(
-                                    fontSize = 15.sp,
-                                    lineHeight = 24.sp,
-                                    color = NeonTokens.Text1
-                                ),
-                                onOpenUrl = { openExternalUri(context, it, "链接") },
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                        if (blockDeepLinks.isNotEmpty()) {
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.padding(start = 16.dp, top = 6.dp)
-                            ) {
-                                blockDeepLinks.forEach { action ->
-                                    DeepLinkChip(action = action) {
-                                        openExternalUri(context, action.url, action.appName)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
                 is MdBlock.Quote -> {
                     Row(
                         modifier = Modifier
@@ -201,26 +135,7 @@ fun MarkdownReportView(
                     }
                 }
 
-                is MdBlock.CodeBlock -> {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(NeonTokens.Surface2)
-                            .border(1.dp, NeonTokens.Outline, RoundedCornerShape(12.dp))
-                            .horizontalScroll(rememberScrollState())
-                            .padding(12.dp)
-                    ) {
-                        Text(
-                            text = block.code,
-                            fontSize = 13.sp,
-                            lineHeight = 19.sp,
-                            fontFamily = FontFamily.Monospace,
-                            color = NeonTokens.Text1
-                        )
-                    }
-                }
-
+                is MdBlock.CodeBlock -> CodeBlockCard(block.code,block.language)
                 is MdBlock.Table -> {
                     MarkdownTable(block)
                 }
@@ -235,27 +150,8 @@ fun MarkdownReportView(
             }
         }
 
-        // If deep links exist anywhere in the report, also render a convenient quick-action dock at bottom
-        if (deepLinks.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(6.dp))
-            HorizontalDivider(thickness = 1.dp, color = NeonTokens.Outline)
-            Text(
-                text = "直达入口",
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Medium,
-                color = NeonTokens.Text3
-            )
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                deepLinks.distinctBy { it.url }.forEach { action ->
-                    DeepLinkChip(action = action) {
-                        openExternalUri(context, action.url, action.appName)
-                    }
-                }
-            }
-        }
+        DisableSelection { AttachmentDock(paths) }
+    }
     }
 }
 
@@ -328,158 +224,40 @@ private fun MarkdownTable(table: MdBlock.Table) {
 }
 
 @Composable
-private fun DeepLinkChip(
-    action: DeepLinkAction,
-    onClick: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .height(32.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(NeonTokens.Surface2)
-            .border(1.dp, NeonTokens.AccentNeon.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Icon(
-            imageVector = action.icon,
-            contentDescription = null,
-            tint = NeonTokens.AccentNeon,
-            modifier = Modifier.size(16.dp)
-        )
-        Spacer(modifier = Modifier.width(6.dp))
-        Text(
-            text = action.label,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Medium,
-            color = NeonTokens.AccentNeon
-        )
-    }
-}
-
-@Suppress("DEPRECATION")
-@Composable
-private fun InlineMarkdownText(
-    text: String,
-    style: TextStyle,
-    onOpenUrl: (String) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val annotated = remember(text) { buildInlineAnnotated(text) }
-    ClickableText(
-        text = annotated,
-        style = style,
-        modifier = modifier,
-        onClick = { offset ->
-            annotated.getStringAnnotations(tag = "URL", start = offset, end = offset)
-                .firstOrNull()?.let { onOpenUrl(it.item) }
-        }
-    )
-}
-
 private fun buildInlineAnnotated(text: String): AnnotatedString {
-    val tokenRegex = Regex("""\[([^\]]+)\]\((https?://[^\s\)]+)\)|\*\*(.+?)\*\*|`([^`]+)`|(https?://[^\s\)]+)""")
-    return buildAnnotatedString {
-        var idx = 0
-        for (m in tokenRegex.findAll(text)) {
-            if (m.range.first > idx) {
-                append(text.substring(idx, m.range.first))
+    val context=LocalContext.current
+    return remember(text,context) {
+        buildAnnotatedString {
+            val regex=Regex("""\[([^\]]+)]\(([^)\s]+)\)|\*\*(.+?)\*\*|`([^`]+)`|($target)""",RegexOption.IGNORE_CASE)
+            var start=0
+            for (m in regex.findAll(text)) {
+                append(text.substring(start,m.range.first))
+                val inline=m.groupValues[4]
+                val path=(m.groups[2]?.value ?: m.groups[5]?.value ?: inline.takeIf { links.matches(it) })?.trimEnd('.',',',')')
+                when {
+                    path!=null -> {
+                        val local=path.startsWith("/") || path.startsWith("file:") || !path.contains("://")
+                        val style=if(local) SpanStyle(fontFamily=FontFamily.Monospace,color=NeonTokens.Text1,background=NeonTokens.Surface2)
+                            else SpanStyle(color=NeonTokens.AccentNeon)
+                        val styles=TextLinkStyles(style=style,pressedStyle=SpanStyle(background=NeonTokens.AccentNeon.copy(.2f)))
+                        val link=if(local) LinkAnnotation.Clickable("file:"+path,styles){FileRouter.open(context,path)}
+                            else LinkAnnotation.Url(path,styles){FileRouter.open(context,path)}
+                        withLink(link) {
+                            append(m.groups[1]?.value ?: when(path.substringBefore(":")) {
+                                "androidamap","amapuri" -> "高德路线"
+                                "taobao","tbopen" -> "淘宝链接"
+                                "openapp.jdmobile" -> "京东链接"
+                                else -> path
+                            })
+                        }
+                    }
+                    m.groups[3]!=null -> withStyle(SpanStyle(fontWeight=FontWeight.Bold)){append(m.groupValues[3])}
+                    else -> withStyle(SpanStyle(fontFamily=FontFamily.Monospace,background=NeonTokens.Surface2)){append(inline)}
+                }
+                start=m.range.last+1
             }
-            when {
-                m.groups[1] != null && m.groups[2] != null -> {
-                    val label = m.groups[1]!!.value
-                    val url = m.groups[2]!!.value
-                    pushStringAnnotation(tag = "URL", annotation = url)
-                    withStyle(SpanStyle(color = NeonTokens.AccentGemini, fontWeight = FontWeight.Medium)) {
-                        append(label)
-                    }
-                    pop()
-                }
-                m.groups[3] != null -> {
-                    withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = NeonTokens.Text1)) {
-                        append(m.groups[3]!!.value)
-                    }
-                }
-                m.groups[4] != null -> {
-                    withStyle(
-                        SpanStyle(
-                            background = NeonTokens.Surface2,
-                            color = NeonTokens.AccentNeon,
-                            fontFamily = FontFamily.Monospace
-                        )
-                    ) {
-                        append(" ${m.groups[4]!!.value} ")
-                    }
-                }
-                m.groups[5] != null -> {
-                    val url = m.groups[5]!!.value
-                    pushStringAnnotation(tag = "URL", annotation = url)
-                    withStyle(SpanStyle(color = NeonTokens.AccentGemini)) {
-                        append(url)
-                    }
-                    pop()
-                }
-            }
-            idx = m.range.last + 1
+            append(text.substring(start))
         }
-        if (idx < text.length) {
-            append(text.substring(idx))
-        }
-    }
-}
-
-private fun extractDeepLinks(text: String): List<DeepLinkAction> {
-    return DEEP_LINK_REGEX.findAll(text).map { m ->
-        val rawTitle = m.groups[1]?.value?.trim()
-        val url = m.groups[2]!!.value.trim()
-        when {
-            url.startsWith("androidamap://") -> DeepLinkAction(
-                url = url,
-                label = if (!rawTitle.isNullOrBlank() && rawTitle.length <= 10) rawTitle else "在高德打开",
-                icon = Icons.Rounded.Navigation,
-                appName = "高德地图"
-            )
-            url.startsWith("taobao://") -> DeepLinkAction(
-                url = url,
-                label = if (!rawTitle.isNullOrBlank() && rawTitle.length <= 10) rawTitle else "在淘宝打开",
-                icon = Icons.Rounded.ShoppingBag,
-                appName = "淘宝"
-            )
-            url.startsWith("openapp.jdmobile://") -> DeepLinkAction(
-                url = url,
-                label = if (!rawTitle.isNullOrBlank() && rawTitle.length <= 10) rawTitle else "在京东打开",
-                icon = Icons.Rounded.Storefront,
-                appName = "京东"
-            )
-            url.startsWith("pinduoduo://") -> DeepLinkAction(
-                url = url,
-                label = if (!rawTitle.isNullOrBlank() && rawTitle.length <= 10) rawTitle else "在拼多多打开",
-                icon = Icons.Rounded.ShoppingBag,
-                appName = "拼多多"
-            )
-            else -> DeepLinkAction(
-                url = url,
-                label = "打开链接",
-                icon = Icons.Rounded.OpenInNew,
-                appName = "目标应用"
-            )
-        }
-    }.toList()
-}
-
-private fun stripDeepLinkUrls(text: String): String {
-    return DEEP_LINK_REGEX.replace(text, "").replace(Regex("""\s{2,}"""), " ").trim()
-}
-
-private fun openExternalUri(context: Context, url: String, appName: String) {
-    try {
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        context.startActivity(intent)
-    } catch (_: Exception) {
-        Toast.makeText(context, "未安装$appName 或无法打开该链接", Toast.LENGTH_SHORT).show()
     }
 }
 
@@ -502,7 +280,7 @@ private fun parseMarkdown(markdown: String): List<MdBlock> {
                 i++
             }
             if (i < lines.size) i++
-            blocks.add(MdBlock.CodeBlock(sb.toString()))
+            blocks.add(MdBlock.CodeBlock(sb.toString(),trimmed.drop(3).trim()))
             continue
         }
         if (trimmed == "---" || trimmed == "***") {

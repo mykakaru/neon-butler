@@ -1,0 +1,27 @@
+<animated-vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt">
+    <aapt:attr name="android:drawable">
+        <vector android:width="160dp" android:height="3dp" android:viewportWidth="160" android:viewportHeight="3">
+            <group>
+                <clip-path android:pathData="M1.5,0H158.5a1.5,1.5 0,0 1,0 3H1.5a1.5,1.5 0,0 1,0 -3Z"/>
+                <path android:pathData="M0,0H160V3H0Z" android:fillColor="#1FFFFFFF"/>
+                <group android:name="comet" android:translateX="-56">
+                    <path android:pathData="M0,0H56V3H0Z">
+                        <aapt:attr name="android:fillColor">
+                            <gradient android:startX="0" android:endX="56" android:startY="0" android:endY="0">
+                                <item android:offset="0" android:color="#00C9A7FF"/>
+                                <item android:offset="0.55" android:color="#FFC9A7FF"/>
+                                <item android:offset="0.82" android:color="#FFFF9EC7"/>
+                                <item android:offset="1" android:color="#00FF9EC7"/>
+                            </gradient>
+                        </aapt:attr>
+                    </path>
+                </group>
+            </group>
+        </vector>
+    </aapt:attr>
+    <target android:name="comet">
+        <aapt:attr name="android:animation">
+            <objectAnimator android:propertyName="translateX" android:valueType="floatType" android:valueFrom="-56" android:valueTo="160" android:startOffset="200" android:duration="1500" android:repeatCount="infinite" android:interpolator="@android:interpolator/fast_out_slow_in"/>
+        </aapt:attr>
+    </target>
+</animated-vector>
